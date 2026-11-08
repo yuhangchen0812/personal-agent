@@ -34,6 +34,7 @@ class TextStreamTests(unittest.TestCase):
         sdk = MagicMock()
         sdk.return_value.__enter__.return_value = self.client
         for mock in [
+            patch("personal_agent.main.discover_skills", return_value=([], [])),
             patch("personal_agent.llm.OpenAI", sdk),
             patch("personal_agent.llm.load_model_config", return_value={"api_key": "offline", "base_url": "https://example.invalid/v1", "model": "offline"}),
         ]:

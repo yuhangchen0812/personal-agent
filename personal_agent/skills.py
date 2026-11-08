@@ -75,8 +75,8 @@ def _skill_path(file_path: str | Path) -> tuple[Path, str]:
     else:
         raise ValueError("技能文件须在本项目或 ~/.personal/skills/名称/SKILL.md 范围内。")
     parts = [part.rstrip(" .").casefold() for part in relative.parts]
-    if any(part in {"reference", ".git", ".venv", "__pycache__"} or part == ".env" or part.startswith(".env.") for part in parts):
-        raise ValueError("不能从参考源码、配置或环境目录加载技能。")
+    if any(part in {".git", ".venv", "__pycache__"} or part == ".env" or part.startswith(".env.") for part in parts):
+        raise ValueError("不能从配置或环境目录加载技能。")
     if source == "project" and ".personal" in parts and not (len(parts) == 4 and parts[:2] == [".personal", "skills"]):
         raise ValueError("运行目录只允许 .personal/skills/名称/SKILL.md。")
     return path, source

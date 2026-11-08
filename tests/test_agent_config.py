@@ -57,7 +57,7 @@ class AgentConfigSmokeTest(unittest.TestCase):
                             load_agent_definition(path)
                         self.assertEqual(path.read_bytes(), before)
 
-                for invalid in (".env", "Reference/agents/x.md", ".personal/sessions/x.md", root.parent / "outside.md"):
+                for invalid in (".env", ".venv/agents/x.md", ".personal/sessions/x.md", root.parent / "outside.md"):
                     with self.assertRaises(ValueError):
                         load_agent_definition(invalid)
                 errors = io.StringIO()

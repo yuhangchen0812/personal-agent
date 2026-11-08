@@ -43,7 +43,7 @@ def _fixture_name(value):
     reserved = {"CON", "PRN", "AUX", "NUL"} | {f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(1, 10)}
     if (len(path.parts) < 2 or path.parts[0] != "playground" or path.as_posix() != value
             or any(part in {".", ".."} or part.endswith((" ", ".")) or part.split(".")[0].upper() in reserved
-                   or part.casefold() in {".personal", ".git", ".venv", "reference", "__pycache__"}
+                   or part.casefold() in {".personal", ".git", ".venv", "__pycache__"}
                    or (part.casefold().startswith(".env") and part != ".env.example") for part in path.parts)):
         raise ValueError("任务文件须在 playground 原路径中，不支持排除目录、设备名或路径跳转。")
     return value

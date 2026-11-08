@@ -49,9 +49,9 @@ def _agent_definition_path(file_path: str | Path) -> tuple[Path, str]:
     else:
         raise ValueError("Agent 配置必须位于当前项目或 ~/.personal/agents/名称.md。")
     parts = [part.rstrip(" .").casefold() for part in relative.parts]
-    blocked = {"reference", ".git", ".venv", "__pycache__", ".idea"}
+    blocked = {".git", ".venv", "__pycache__", ".idea"}
     if any(part in blocked or part == ".env" or part.startswith(".env.") for part in parts):
-        raise ValueError("不能从参考源码、版本库、环境或私有配置目录加载 Agent。")
+        raise ValueError("不能从版本库、环境或私有配置目录加载 Agent。")
     if source == "project" and ".personal" in parts and not (len(parts) == 3 and parts[:2] == [".personal", "agents"]):
         raise ValueError("运行目录只允许 .personal/agents/名称.md。")
     return path, source

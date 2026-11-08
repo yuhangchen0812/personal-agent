@@ -3,7 +3,6 @@
 .env
 .env.*
 !.env.example
-/reference/
 
 # Private runtime data and local experiments
 /.personal/

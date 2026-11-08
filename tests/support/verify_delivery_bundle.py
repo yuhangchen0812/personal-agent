@@ -34,7 +34,7 @@ def verify_workflow():
         assert checked["status"] == "passed"
         with zipfile.ZipFile(package["archive"]) as source:
             names = source.namelist()
-            assert not any(part in {".personal", ".venv", ".git", "Reference"} for name in names for part in Path(name).parts)
+            assert not any(part in {".personal", ".venv", ".git"} for name in names for part in Path(name).parts)
             assert not any(Path(name).parts[0] in {"tests", "scripts", ".github", ".personal"} for name in names)
             assert ".env" not in names and "playground/写入演示/问候.txt" not in names
             source.extractall(unpacked)  # 先校验本次自产 ZIP 的允许路径和指纹，再解压。

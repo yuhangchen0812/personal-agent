@@ -116,8 +116,8 @@ def read_suite_document(root: Path, suite_path: str | Path) -> tuple[dict, str, 
     if not path.is_relative_to(root) or path.suffix.casefold() != ".json":
         raise ValueError("回放样本必须是本项目内的 JSON 文件。")
     parts = path.relative_to(root).parts
-    if any(part.casefold() in {"reference", ".git", ".venv", "__pycache__"} or part.casefold().startswith(".env") for part in parts):
-        raise ValueError("不能从参考源码或配置环境目录读取回放样本。")
+    if any(part.casefold() in {".git", ".venv", "__pycache__"} or part.casefold().startswith(".env") for part in parts):
+        raise ValueError("不能从配置或环境目录读取回放样本。")
     if ".personal" in parts and parts[:3] != (".personal", "skill-evals", "suites"):
         raise ValueError("运行目录中的样本只允许 .personal/skill-evals/suites 下的 JSON。")
     raw = path.read_bytes()

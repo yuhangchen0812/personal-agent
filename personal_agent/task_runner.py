@@ -41,9 +41,9 @@ def load_task_pack(package):
     directory = (ROOT / Path(package)).absolute()
     if directory.resolve() != directory or not directory.is_relative_to(ROOT):
         raise ValueError("任务包须位于当前项目原目录。")
-    blocked = {"reference", ".personal", ".git", ".venv", "__pycache__", ".idea"}
+    blocked = {".personal", ".git", ".venv", "__pycache__", ".idea"}
     if any(part.casefold() in blocked or part.casefold().startswith(".env") for part in directory.relative_to(ROOT).parts):
-        raise ValueError("不能从参考源码、环境或运行目录加载任务包。")
+        raise ValueError("不能从环境或运行目录加载任务包。")
     manifest_path = _package_path(directory, "task.json")
     raw = manifest_path.read_bytes()
     manifest = json.loads(raw.decode("utf-8-sig"))

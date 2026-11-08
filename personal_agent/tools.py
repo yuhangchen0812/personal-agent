@@ -19,7 +19,7 @@ from .workspace import project_root
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-EXCLUDED_DIRECTORIES = {"reference", ".venv", ".git", ".personal", "__pycache__"}
+EXCLUDED_DIRECTORIES = {".venv", ".git", ".personal", "__pycache__"}
 ERROR_PREFIX = "读取文件失败："
 LIST_ERROR_PREFIX = "列出文件失败："
 SEARCH_ERROR_PREFIX = "搜索文件失败："

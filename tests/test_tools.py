@@ -98,7 +98,7 @@ class ReadFileTests(unittest.TestCase):
 
     def test_excluded_paths_and_env_files(self):
         for relative in (
-            "Reference/secret.txt", "REFERENCE/secret2.txt",
+            ".VENV/secret.txt", ".GIT/secret2.txt",
             ".venv/secret.txt", ".git/secret.txt", ".personal/secret.txt",
             "nested/__pycache__/secret.txt", ".env", ".env.local",
             "nested/.ENV.PRODUCTION", "nested/.env/settings.txt",

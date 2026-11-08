@@ -40,7 +40,7 @@ Linux/macOS 安装依赖后使用 `python run_demo.py doctor` 和 `python run_de
 def _allowed(name):
     path = PurePosixPath(name)
     if (not isinstance(name, str) or path.as_posix() != name or path.is_absolute() or "\\" in name or ":" in name
-            or any(part in {".", ".."} or part.casefold() in {".git", ".venv", ".personal", "reference", "__pycache__"}
+            or any(part in {".", ".."} or part.casefold() in {".git", ".venv", ".personal", "__pycache__"}
                 or part.casefold().startswith(".env") and name != ".env.example" for part in path.parts)):
         return False
     return name in ROOT_FILES | WORKSPACE_FILES | {"README.md"} or (len(path.parts) == 2 and path.parts[0] == "personal_agent" and path.suffix == ".py") or (

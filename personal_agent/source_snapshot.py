@@ -10,7 +10,7 @@ from .skill_task_eval import _fixture_name
 
 PREFIX = "playground/source/"
 SUFFIXES = {".py", ".ini", ".toml", ".cfg"}
-EXCLUDED = {".git", ".venv", ".personal", "__pycache__", ".pytest_cache", ".idea", "node_modules", "build", "dist", "reference"}
+EXCLUDED = {".git", ".venv", ".personal", "__pycache__", ".pytest_cache", ".idea", "node_modules", "build", "dist"}
 MAX_FILES = 100
 MAX_FILE_BYTES = 128 * 1024
 MAX_TOTAL_BYTES = 1024 * 1024
