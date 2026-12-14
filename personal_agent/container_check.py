@@ -9,7 +9,6 @@ import time
 from uuid import uuid4
 import zipfile
 
-from .delivery import ROOT
 
 
 STATE = "/app/.personal/container-acceptance"

@@ -4,6 +4,7 @@ import json
 import sys
 from collections.abc import Callable
 
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from openai import OpenAI
 
 from .anthropic_adapter import get_anthropic_message
@@ -40,17 +41,7 @@ def _prepare_request(messages: list[dict], definitions: list[dict] | None, confi
     if config is not None:
         request_messages = prepare_qwen_history(messages, request_messages, config)
     if definitions:
-        options["tools"] = [
-            {
-                "type": "function",
-                "function": {
-                    "name": tool["name"],
-                    "description": tool["description"],
-                    "parameters": tool["input_schema"],
-                },
-            }
-            for tool in definitions
-        ]
+        options["tools"] = [convert_to_openai_tool(tool) for tool in definitions]
         options["tool_choice"] = "auto"
         request_messages = [{"role": "system", "content": AGENT_SYSTEM_PROMPT}, *request_messages]
     return request_messages, options

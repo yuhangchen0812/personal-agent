@@ -14,7 +14,7 @@ from uuid import uuid4
 from . import task_runner as runner
 from .agent import run_agent_loop
 from .ci_contract import parse_json
-from .config import get_model_settings, model_config_scope
+from .config import model_config_scope
 from .diagnosis_contract import RUN, FAILURES, check_diagnosis, decision_scope
 from .file_runtime import plain_path, tracked_model, usage_snapshot, validate_budget, write_json_atomic
 from .junit_import import load_junit_report, source_matches
@@ -22,6 +22,7 @@ from .permissions import PERMISSION_MODES, READ_TOOLS
 from .skill_task_eval import _trace
 from .source_snapshot import PREFIX, digest, encode_candidate, normalized, snapshot_sources, sources_match
 from .tool_registry import TOOL_ERROR_PREFIX, execute_tool
+from .tools import ERROR_PREFIX as READ_ERROR_PREFIX
 from .usage import TokenPrices, UsageStats, parse_token_price
 from .workspace import tool_workspace
 from .structured_output import StructuredResponseError, diagnosis_schema, strict_json
@@ -171,15 +172,60 @@ def _render(directory, report, record_name="report.json", markdown_name="report.
     (directory / markdown_name).write_text("\n".join(lines), encoding="utf-8")
 
 
+def diagnosis_model_scope(call_model, overrides, adapter_settings):
+    """真实 SDK 使用冻结配置，固定响应和本地适配器无需加载用户凭据。"""
+    if call_model is None:
+        if adapter_settings is not None:
+            raise ValueError("适配器配置需要对应的模型回调。")
+        return model_config_scope({"max_tokens": 4096, **(overrides or {})})
+    if adapter_settings is None:
+        return nullcontext({"protocol": "injected", "model": "fixed callback"})
+    if not all(isinstance(adapter_settings.get(key), str) and adapter_settings[key].strip() for key in ("protocol", "model")):
+        raise ValueError("适配器配置必须提供协议和模型名。")
+    return nullcontext(dict(adapter_settings))
+
+
+def _prefill_evidence(messages, inputs, snapshot, execute):
+    """以确定顺序读取公开快照，为单次模型基线提供带行号的证据。"""
+    texts = inputs | {PREFIX + path: normalized(raw) for path, raw in sorted(snapshot["files"].items())}
+    if sum(len(value) for value in texts.values()) > 18000:
+        raise ValueError("单次基线仅支持不超过 18000 字符的公开输入。")
+    calls, results = [], []
+    for path, content in texts.items():
+        lines = content.splitlines()
+        if any(len(line) > 11000 for line in lines):
+            raise ValueError("单次基线的公开输入包含过长行。")
+        offset = 0
+        while offset < len(lines):
+            end, characters = offset, 0
+            while end < len(lines) and characters + len(lines[end]) < 11500 and end - offset < 200:
+                characters += len(lines[end]) + 12
+                end += 1
+            arguments = {"file_path": path, "offset": offset + 1, "limit": end - offset}
+            call_id = f"prefill-{len(calls) + 1}"
+            call = {"id": call_id, "type": "function", "function": {"name": "read_file", "arguments": json.dumps(arguments)}}
+            calls.append(call)
+            content_page = execute("read_file", arguments)
+            if content_page.startswith((TOOL_ERROR_PREFIX, READ_ERROR_PREFIX)):
+                raise ValueError("单次基线未能完整读取公开输入。")
+            results.append({"role": "tool", "tool_call_id": call_id, "content": content_page})
+            offset = end
+    messages.extend([{"role": "assistant", "content": None, "tool_calls": calls}, *results])
+
+
 def run_ci_diagnosis(junit_report, source_dir, *, output_dir=None, call_model=None, model_overrides=None,
                      prices=None, max_cost=None, max_turns=8, permission_mode="dontAsk", deny=None, output_mode="json_schema", shared_usage=None,
-                     rules_file=None, rules_review_note=None, parent_diagnosis=None):
+                     rules_file=None, rules_review_note=None, parent_diagnosis=None, strategy="agent", adapter_settings=None):
     validate_budget(prices, max_cost)
     if (rules_file is None) != (rules_review_note is None):
         raise ValueError("--rules 和 --rules-review-note 须一起显式提供。")
     rule_note = review_rules(rules_review_note) if rules_file is not None else None
     if shared_usage is not None and not isinstance(shared_usage, UsageStats):
         raise ValueError("共享用量须为 UsageStats。")
+    if strategy not in {"agent", "single-pass"}:
+        raise ValueError("诊断策略须为 agent 或 single-pass。")
+    if strategy == "single-pass" and output_mode != "json_schema":
+        raise ValueError("单次基线须使用 JSON Schema 输出。")
     if (output_mode not in {"json_schema", "legacy"} or type(max_turns) is not int
             or max_turns < (2 if output_mode == "json_schema" else 1) or permission_mode not in PERMISSION_MODES
             or any(name not in READ_TOOLS for name in deny or [])):
@@ -209,9 +255,8 @@ def run_ci_diagnosis(junit_report, source_dir, *, output_dir=None, call_model=No
         previous = Path(parent["path"]).parent
         if directory.is_relative_to(previous) or previous.is_relative_to(directory):
             raise ValueError("接续输出不能与父诊断目录嵌套。")
-    context = nullcontext() if call_model is not None else model_config_scope({"max_tokens": 4096, **(model_overrides or {})})
-    with context:
-        settings = {"protocol": "injected", "model": "fixed callback"} if call_model is not None else get_model_settings()
+    with diagnosis_model_scope(call_model, model_overrides, adapter_settings) as settings:
+        live_model = call_model is None or adapter_settings is not None
         directory.mkdir(parents=True, exist_ok=False)
         workspace = directory / "workspace"
         for relative, raw in snapshot["files"].items():
@@ -229,16 +274,21 @@ def run_ci_diagnosis(junit_report, source_dir, *, output_dir=None, call_model=No
         if schema is not None:
             write_json_atomic(directory / "output-schema.json", schema)
         extra = RULE_INSTRUCTION if rules is not None else ""
-        messages = [{"role": "system", "content": (INVESTIGATION_PROMPT if schema is not None else PROMPT) + extra},
+        system_prompt = ("根据预先提供的公开报告与源码行号生成诊断。模型仅在最终输出阶段被调用。"
+                         if strategy == "single-pass" else INVESTIGATION_PROMPT if schema is not None else PROMPT)
+        messages = [{"role": "system", "content": system_prompt + extra},
             {"role": "user", "content": "调查当前失败报告与快照源码，给出实际读取证据支持的发现和不确定项。"}]
         report = {"version": 1, "kind": "ci_diagnosis", "id": identity, "directory": str(directory),
-            "status": "running", "validation": "fixed model / actual read tools" if call_model is not None else "real model / actual read tools",
+            "status": "running", "validation": "real model / actual read tools" if live_model else "fixed model / actual read tools",
             "model": {key: settings[key] for key in ("protocol", "model", "thinking", "max_tokens") if key in settings},
             "junit_source": source, "source_dir": str(snapshot["root"]), "source_manifest": snapshot["manifest"],
             "input_hashes": {path: digest(text.encode("utf-8")) for path, text in inputs.items()}, "failed": failed,
             "permission_mode": permission_mode, "deny": deny or [], "max_turns": max_turns,
             "output_mode": output_mode, "decision_contract_version": 2, "budget_scope": "shared_suite" if shared_usage is not None else "diagnosis",
             "phase": "investigation", "requests": [], "checks": [], "artifacts": {}, "verification": {"status": "not_run"}}
+        report["strategy"] = strategy
+        if strategy == "single-pass":
+            report["evidence_origin"] = "deterministic_read_file_prefill"
         if rules is not None:
             report["rules_source"] = {**rules["source"], "review_note": rule_note}
         if parent is not None:
@@ -269,10 +319,14 @@ def run_ci_diagnosis(junit_report, source_dir, *, output_dir=None, call_model=No
         _render(directory, report)
         try:
             with tool_workspace(workspace):
-                response = run_agent_loop(messages, model, max_turns - (1 if schema is not None else 0), execute)
+                if strategy == "single-pass":
+                    _prefill_evidence(messages, inputs, snapshot, execute)
+                else:
+                    response = run_agent_loop(messages, model, max_turns - (1 if schema is not None else 0), execute)
             if schema is not None:
-                report["investigation_sha256"] = digest(response.encode("utf-8"))
-                (directory / "investigation-response.txt").write_bytes(response.encode("utf-8"))
+                if strategy == "agent":
+                    report["investigation_sha256"] = digest(response.encode("utf-8"))
+                    (directory / "investigation-response.txt").write_bytes(response.encode("utf-8"))
                 messages.append({"role": "user", "content": FINAL_INSTRUCTION + extra})
                 report["phase"] = "structured_output"
                 final = model(messages, [], response_schema=schema)
@@ -397,6 +451,8 @@ def load_checked_diagnosis(report_path, *, _parents=()):
     value, framing = ((strict_json(response.decode("utf-8")), "json") if structured else decode_response(response.decode("utf-8")))
     if framing != report["response_format"]:
         raise ValueError("回复封装类型不一致。")
+    if report.get("strategy", "agent") not in {"agent", "single-pass"}:
+        raise ValueError("未知的诊断策略。")
     if structured:
         schema = diagnosis_schema(failed, report["source_manifest"], report.get("decision_contract_version", 1), rules=rules)
         request = report["requests"][-1]
@@ -405,10 +461,18 @@ def load_checked_diagnosis(report_path, *, _parents=()):
         if (json.loads(schema_raw) != schema or contract != {"type": "json_schema", "schema_sha256": digest(schema_raw), "final_tools": []}
                 or request.get("response_schema") != schema or request.get("tools") != [] or request.get("phase") != "structured_output"
                 or request["messages"] != report["messages"][:-1] or len(report["requests"]) > report["max_turns"]
-                or request["messages"][-1].get("role") != "user"
-                or digest((directory / "investigation-response.txt").read_bytes()) != report["investigation_sha256"]
-                or report["messages"][-3]["content"] != (directory / "investigation-response.txt").read_text(encoding="utf-8")):
+                or request["messages"][-1].get("role") != "user"):
             raise ValueError("结构化终结请求、Schema 或调查原文变化。")
+        if report.get("strategy") == "single-pass":
+            expected = deepcopy(request["messages"][:2])
+            with tool_workspace(workspace):
+                _prefill_evidence(expected, inputs, {"files": raw_sources}, execute_tool)
+            if (len(report["requests"]) != 1 or report.get("evidence_origin") != "deterministic_read_file_prefill"
+                    or expected != request["messages"][:-1] or "investigation_sha256" in report):
+                raise ValueError("单次基线的预读证据或模型请求记录变化。")
+        elif (digest((directory / "investigation-response.txt").read_bytes()) != report["investigation_sha256"]
+                or report["messages"][-3]["content"] != (directory / "investigation-response.txt").read_text(encoding="utf-8")):
+            raise ValueError("结构化调查原文变化。")
     elif "output_contract" in report:
         raise ValueError("结构化输出模式与请求记录不一致。")
     sent = [item for request in report["requests"] for item in _trace(request["messages"])]

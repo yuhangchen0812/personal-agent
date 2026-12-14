@@ -1,11 +1,17 @@
-"""可注入模型函数的最小 Agent Loop，以及离线脚本演示。"""
+"""由 LangGraph 编排的 Agent Loop，以及离线脚本演示。"""
 
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
+from typing import TypedDict
+
+from langchain_core.runnables import Runnable, RunnableLambda
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 
 from .cancellation import cancellation_scope, check_cancelled
 from .permissions import READ_TOOLS
@@ -15,6 +21,28 @@ from .tool_registry import TOOL_ERROR_PREFIX, execute_tool, get_tool_definitions
 
 ModelCall = Callable[[list[dict], list[dict]], dict]
 ToolExecutor = Callable[[str, dict], str]
+
+
+class ModelReply(TypedDict):
+    message: dict
+    tool_calls: list[dict]
+    answer: str | None
+
+
+class AgentTurn(TypedDict):
+    request_count: int
+    max_turns: int
+    tool_calls: list[dict]
+    answer: str | None
+
+
+@dataclass
+class AgentRuntime:
+    # CLI 和会话继续持有同一份历史，可读取失败前已经收到的消息。
+    messages: list[dict]
+    model: Runnable[list[dict], ModelReply]
+    tool_executor: ToolExecutor | None
+    max_parallel_reads: int
 
 
 def _execute_tool_call(tool_call: dict, executor: ToolExecutor | None = None) -> str:
@@ -73,7 +101,6 @@ def _execute_tool_batch(
             with ThreadPoolExecutor(max_workers=min(max_parallel_reads, len(group))) as pool:
                 futures = []
                 try:
-                    # Each worker inherits the caller's workspace and request scope in its own Context.
                     futures = [pool.submit(copy_context().run, _execute_read_call, call, executor, event) for call in group]
                     # result() 按提交顺序读取；完成快的工具不会抢占别人的调用 ID。
                     for future in futures:
@@ -93,6 +120,59 @@ def _execute_tool_batch(
     return results
 
 
+def _validate_model_reply(message: dict) -> ModelReply:
+    if not isinstance(message, dict) or message.get("role") != "assistant":
+        raise ValueError("模型调用函数必须返回 assistant 消息字典。")
+    tool_calls = message.get("tool_calls", [])
+    if not isinstance(tool_calls, list):
+        raise ValueError("tool_calls 必须是列表。")
+    ids = [call.get("id") if isinstance(call, dict) else None for call in tool_calls]
+    if any(not isinstance(call_id, str) or not call_id.strip() for call_id in ids) or len(set(ids)) != len(ids):
+        raise ValueError("同一消息中的工具调用 ID 必须非空且不重复。")
+    if tool_calls:
+        return {"message": message, "tool_calls": tool_calls, "answer": None}
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("模型没有返回工具请求或有效正文。")
+    return {"message": message, "tool_calls": [], "answer": content}
+
+
+def _call_model(state: AgentTurn, runtime: Runtime[AgentRuntime]) -> dict:
+    context = runtime.context
+    reply = context.model.invoke(context.messages)
+    context.messages.append(reply["message"])
+    return {"request_count": state["request_count"] + 1, "tool_calls": reply["tool_calls"], "answer": reply["answer"]}
+
+
+def _run_tools(state: AgentTurn, runtime: Runtime[AgentRuntime]) -> dict:
+    context = runtime.context
+    calls = state["tool_calls"]
+    if state["request_count"] == state["max_turns"]:
+        results = [f"{TOOL_ERROR_PREFIX}已达到模型请求次数上限，工具未执行。"] * len(calls)
+    else:
+        results = _execute_tool_batch(calls, context.tool_executor, context.max_parallel_reads)
+    for call, result in zip(calls, results, strict=True):
+        context.messages.append({
+            "role": "tool",
+            "tool_call_id": call["id"],
+            "content": prepare_tool_result(result),
+        })
+    return {"tool_calls": []}
+
+
+_AGENT_GRAPH = (
+    StateGraph(AgentTurn, context_schema=AgentRuntime)
+    .add_node("model", _call_model)
+    .add_node("tools", _run_tools)
+    .add_edge(START, "model")
+    .add_conditional_edges("model", lambda state: "tools" if state["tool_calls"] else END, ["tools", END])
+    .add_conditional_edges(
+        "tools", lambda state: "model" if state["request_count"] < state["max_turns"] else END, ["model", END],
+    )
+    .compile()
+)
+
+
 def run_agent_loop(
     messages: list[dict], call_model: ModelCall, max_turns: int = 5,
     tool_executor: ToolExecutor | None = None,
@@ -108,36 +188,20 @@ def run_agent_loop(
 
     shrink_old_tool_results(messages)
     definitions = get_tool_definitions()
-    for turn in range(max_turns):
-        message = call_model(messages, definitions)
-        if not isinstance(message, dict) or message.get("role") != "assistant":
-            raise ValueError("模型调用函数必须返回 assistant 消息字典。")
-        tool_calls = message.get("tool_calls", [])
-        if not isinstance(tool_calls, list):
-            raise ValueError("tool_calls 必须是列表。")
-        ids = [call.get("id") if isinstance(call, dict) else None for call in tool_calls]
-        if any(not isinstance(call_id, str) or not call_id.strip() for call_id in ids) or len(set(ids)) != len(ids):
-            raise ValueError("同一消息中的工具调用 ID 必须非空且不重复。")
 
-        if not tool_calls:
-            content = message.get("content")
-            if not isinstance(content, str) or not content.strip():
-                raise ValueError("模型没有返回工具请求或有效正文。")
-            messages.append(message)
-            return content
+    def request_model(history: list[dict]) -> dict:
+        return call_model(history, definitions)
 
-        messages.append(message)
-        if turn == max_turns - 1:
-            results = [f"{TOOL_ERROR_PREFIX}已达到模型请求次数上限，工具未执行。"] * len(tool_calls)
-        else:
-            results = _execute_tool_batch(tool_calls, tool_executor, max_parallel_reads)
-        for tool_call, result in zip(tool_calls, results):
-            messages.append({
-                "role": "tool",
-                "tool_call_id": tool_call["id"],
-                "content": prepare_tool_result(result),
-            })
-    raise RuntimeError(f"已达到模型请求次数上限（{max_turns} 次），尚未得到最终回答。")
+    model = RunnableLambda(request_model) | RunnableLambda(_validate_model_reply)
+    context = AgentRuntime(messages, model, tool_executor, max_parallel_reads)
+    result = _AGENT_GRAPH.invoke(
+        {"request_count": 0, "max_turns": max_turns, "tool_calls": [], "answer": None},
+        config={"recursion_limit": 2 * max_turns + 1},
+        context=context,
+    )
+    if result["answer"] is None:
+        raise RuntimeError(f"已达到模型请求次数上限（{max_turns} 次），尚未得到最终回答。")
+    return result["answer"]
 
 
 def main() -> None:

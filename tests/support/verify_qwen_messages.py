@@ -25,8 +25,8 @@ from tests.support.verify_dual_protocol import response
 from tests.support.verify_qwen_thinking import reject
 from personal_agent.agent import run_agent_loop
 from personal_agent.anthropic_adapter import parse_message, prepare_messages
-from personal_agent.anthropic_profile import QWEN_BASE_URL, state_identity
-from personal_agent.config import get_model_settings, load_model_config, model_config_scope
+from personal_agent.anthropic_profile import QWEN_BASE_URL
+from personal_agent.config import load_model_config, model_config_scope
 from personal_agent.file_runtime import write_json_atomic
 from personal_agent.llm import get_model_message, stream_model_message
 from personal_agent.model_content import validate_anthropic_state, without_provider_state

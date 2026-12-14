@@ -1,6 +1,5 @@
-"""应用 Skill 闭环的固定验证；--live 在独立持久演示项目实际运行，不修改活动 Skill。"""
+"""应用 Skill 闭环的固定验证。"""
 
-import argparse
 from copy import deepcopy
 from decimal import Decimal
 import json
@@ -8,7 +7,6 @@ from pathlib import Path
 import sys
 import tempfile
 from unittest.mock import patch
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:

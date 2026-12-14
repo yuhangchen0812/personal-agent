@@ -1,8 +1,6 @@
 """Skill 缓存的真实磁盘读取计数与 CLI 维护流程；不请求外部模型。"""
 
-import argparse
 from contextlib import contextmanager
-import json
 from pathlib import Path
 import sys
 import tempfile

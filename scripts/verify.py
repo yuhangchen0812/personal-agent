@@ -97,8 +97,10 @@ def source_state():
 
 
 def environment_state():
+    from personal_agent.delivery import runtime_requirements
+
     packages = {}
-    for package in ("openai", "anthropic", "python-dotenv", "pytest"):
+    for package in (*runtime_requirements(ROOT), "pytest"):
         try:
             packages[package] = version(package)
         except PackageNotFoundError:

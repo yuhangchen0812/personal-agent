@@ -1,6 +1,5 @@
-"""真实目录导入与批量 CI 运行的固定验证；--live 额外请求模型，不提供标准答案。"""
+"""真实目录导入与批量 CI 运行的固定验证。"""
 
-import argparse
 from copy import deepcopy
 from decimal import Decimal
 import hashlib
@@ -10,7 +9,6 @@ import shutil
 import sys
 import tempfile
 from unittest.mock import patch
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -20,7 +18,7 @@ from tests.support.verify_ci_tasks import fixed_model
 from tests.support.verify_delivery import isolated
 from personal_agent import ci_runner
 from personal_agent.ci_contract import LOG, OUTPUT
-from personal_agent.ci_runner import load_ci_inputs, run_ci_logs
+from personal_agent.ci_runner import run_ci_logs
 from personal_agent.usage import TokenPrices
 
 

@@ -1,9 +1,7 @@
-"""真实 SDK/SSE 的本地流式演示；--live 另验证当前配置协议的实际只读流。"""
+"""真实 SDK/SSE 的本地流式演示。"""
 
-import argparse
 import io
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -18,12 +16,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tests.support.verify_dual_protocol import response
-from personal_agent.config import get_model_settings, load_model_config
-from personal_agent.llm import stream_model_message
 from personal_agent.main import run_repl
 from personal_agent.session import Session
 from personal_agent.tool_registry import execute_tool
-from personal_agent.usage import UsageStats
 
 
 def stream_events(blocks, reason="end_turn", *, stop=True):
@@ -143,29 +138,3 @@ def verify_offline():
                 "first_task_usage": {"prompt_tokens": 60, "completion_tokens": 14, "total_tokens": 74},
                 "history": history, "next_request_tool_results": results, "artifact": "甲+乙",
                 "temporary_files_removed_after_return": True}
-
-
-def verify_live():
-    from personal_agent.agent import run_agent_loop
-    from personal_agent.workspace import tool_workspace
-    config, stats, fragments, trace = load_model_config(), UsageStats(), [], []
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary).resolve()
-        (root / "playground").mkdir()
-        marker = "流式工具验证-S8"
-        (root / "playground/stream-check.txt").write_text(marker, encoding="utf-8")
-        messages = [{"role": "user", "content": "调用 read_file 读取 playground/stream-check.txt，只回复文件中的验证词。"}]
-        def model(history, definitions):
-            return stream_model_message(history, [tool for tool in definitions if tool["name"] == "read_file"], on_text=fragments.append, on_usage=stats.record)
-        def execute(name, arguments):
-            assert name == "read_file" and arguments["file_path"] == "playground/stream-check.txt"
-            with tool_workspace(root):
-                result = execute_tool(name, arguments, mode="dontAsk")
-            trace.append({"name": name, "arguments": arguments, "result": result})
-            return result
-        with tool_workspace(root):
-            answer = run_agent_loop(messages, model, max_turns=3, tool_executor=execute)
-        assert trace and marker in answer and fragments
-    return {"status": "passed", "validation": "real model stream / real read_file / isolated temporary file",
-            "protocol": config["protocol"], "model": config["model"], "answer": answer,
-            "text_fragments": fragments, "trace": trace, "usage": vars(stats), "cost": "unknown; prices not configured"}

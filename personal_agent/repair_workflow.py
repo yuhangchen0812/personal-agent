@@ -131,7 +131,7 @@ def _run_matches(directory, ref, expected):
     run, original, lock, _ = load_run(_checked(ref).parent)
     if [(item["id"], item["split"]) for item in lock["cases"]] != [(item["id"], item["split"]) for item in expected["cases"]]:
         raise ValueError("诊断案例集合与导入任务不一致。")
-    for actual, frozen in zip(lock["cases"], expected["cases"]):
+    for actual, frozen in zip(lock["cases"], expected["cases"], strict=True):
         if any(actual.get(key) != frozen.get(key) for key in ("project_manifest", "regression_manifest", "config_sha256", "origin_parent")):
             raise ValueError("诊断源码、测试、配置或父引用与导入任务不一致。")
         a, b = actual.get("origin_rules"), frozen.get("origin_rules")

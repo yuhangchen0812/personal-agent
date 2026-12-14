@@ -1,14 +1,11 @@
-"""证据不足/局部方案：固定模型、真实读取/pytest/采纳；--live 仅收集真实诊断，候选另审。"""
+"""证据不足/局部方案：固定模型、真实读取/pytest/采纳。"""
 
-import argparse
-from copy import deepcopy
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -22,7 +19,7 @@ from personal_agent.file_runtime import write_json_atomic
 from personal_agent.repair_eval import load_run, run_evaluation, verify_evaluation
 from personal_agent.repair_eval_gate import issue_evaluation_receipt
 from personal_agent.repair_eval_suite import load_suite
-from personal_agent.source_snapshot import PREFIX, digest, snapshot_sources
+from personal_agent.source_snapshot import PREFIX
 
 SUITE = ROOT / "tests/fixtures/evidence-limits/suite.json"
 NOTE = "已读取两个自编公开项目与独立测试；允许可信本地基线执行，候选另行审阅。"

@@ -5,10 +5,10 @@ from pathlib import Path
 
 from .ci_diagnosis import load_checked_diagnosis
 from .configured_tests import RUNNER_INI, test_command
-from .configured_verification import load_configured_verification
+from .configured_verification import check_configured_runs
 from .file_runtime import plain_path, write_json_atomic
 from .junit_import import load_junit_report
-from .repair_eval import _dimensions, _read_reviews, case_result
+from .repair_eval import _dimensions, _read_reviews, approved_reviews, case_result, load_run, public_only_outcome
 from .repair_eval_suite import check_case_rules, check_inputs
 from .repair_provenance import evaluation_origin
 from .repair_verification import review_text
@@ -51,6 +51,75 @@ def _regression_run(directory, label, manifest, settings, note):
     return parsed, report, files
 
 
+def _checked_retest(target, case, row, diagnosis_path, diagnosis, note):
+    """核对公开及独立测试的原始证据，保留实际失败与回归结论。"""
+    public_path = target / "public/receipt.json"
+    if digest(public_path.read_bytes()) != row["public_retest"]["receipt_sha256"]:
+        raise ValueError("公开复验回执版本变化。")
+    public = _json(public_path)
+    checked, public = check_configured_runs(public_path, public)
+    if (public["diagnosis_report"] != str(diagnosis_path) or public["review_note"] != note or checked != diagnosis
+            or any(row["public_retest"].get(key) != public.get(key) for key in ("status", "checks", "summary", "remaining_unaddressed"))):
+        raise ValueError("公开复验不属于所选诊断或审阅。")
+    if case["regression_manifest"] is None:
+        if row.get("independent_status") != "not_provided" or row["outcome"] != public_only_outcome(public) or "regression_clean" in row:
+            raise ValueError("仅公开复验的结论被改写。")
+        return public, []
+    settings = {**public["settings"], "test_paths": ["evaluation_tests"]}
+    if _json(target / "regression-config.json") != settings:
+        raise ValueError("独立回归测试范围/运行配置变化。")
+    old_manifest = {**case["project_manifest"], **{"evaluation_tests/" + key: value for key, value in case["regression_manifest"].items()}}
+    new_manifest = {**public["candidate_manifest"], **{"evaluation_tests/" + key: value for key, value in case["regression_manifest"].items()}}
+    before, baseline_report, old_files = _regression_run(target, "baseline", old_manifest, settings, note)
+    after, candidate_report, new_files = _regression_run(target, "candidate", new_manifest, settings, note)
+    expected = case_result(public, before, after)
+    if any(row.get(key) != value for key, value in expected.items()):
+        raise ValueError("评估结论与实际独立测试不一致。")
+    for label, report in (("baseline", baseline_report), ("candidate", candidate_report)):
+        if row["regression_runs"][label] != {key: report[key] for key in ("status", "summary", "directory")}:
+            raise ValueError("独立回归摘要被改写。")
+    files = [target / "regression-config.json", public_path]
+    files += [public_path.parent / name for name in public["evidence"]]
+    files += [public_path.parent / (label + "-source") / name for label, manifest in
+        (("baseline", public["baseline_manifest"]), ("candidate", public["candidate_manifest"])) for name in manifest]
+    files += old_files + new_files
+    return public, files
+
+
+def load_scored_evaluation(run_dir, evaluated_dir, strategy):
+    """为对照评测复验整组样本。失败样本保留计分，不授予采纳权限。"""
+    source, run, lock, fingerprint = load_run(run_dir)
+    directory = plain_path(evaluated_dir)
+    result = _json(directory / "report.json")
+    rows = result.get("rows")
+    if (run.get("strategy", "agent") != strategy or result.get("strategy", "agent") != strategy
+            or any(not row.get("usage", {}).get("calls") for row in run["rows"])
+            or run.get("status") not in {"collected", "awaiting_review"} or run.get("inputs_unchanged") is not True
+            or result.get("version") != 1 or result.get("kind") != "ci_repair_evaluation_result"
+            or result.get("directory") != str(directory) or result.get("status") != "evaluated"
+            or result.get("source_run") != str(source) or result.get("source_run_sha256") != fingerprint
+            or result.get("inputs_unchanged") is not True or result.get("usage") != run["usage"]
+            or not isinstance(rows, list) or len(rows) != len(run["rows"])):
+        raise ValueError("复验尚未完成或与原诊断不匹配。")
+    reviews_raw = _read_reviews(plain_path(result["reviews_source"]))
+    if digest(reviews_raw) != result["reviews_sha256"] or (directory / "reviews.json").read_bytes() != reviews_raw:
+        raise ValueError("复验审阅记录变化。")
+    notes = approved_reviews(run, reviews_raw)
+    for row, original, case in zip(rows, run["rows"], lock["cases"], strict=True):
+        if not isinstance(row, dict) or any(row.get(key) != value for key, value in original.items() if key != "outcome"):
+            raise ValueError("复验样本顺序或诊断信息变化。")
+        if not original.get("candidate"):
+            if row != original:
+                raise ValueError("无候选样本的结论变化。")
+            continue
+        key = original["case_id"]
+        if key not in notes or row.get("reviewed") is not True:
+            raise ValueError("候选缺少逐例审阅记录。")
+        path = source / "cases" / key / "diagnosis/report.json"
+        _checked_retest(directory / key, case, row, path, _json(path), notes[key])
+    return run, lock, rows
+
+
 def check_evaluation_case(evaluation_report, case_id):
     path = plain_path(evaluation_report)
     evaluation = _json(path)
@@ -64,6 +133,7 @@ def check_evaluation_case(evaluation_report, case_id):
     raw_lock = (run_dir / "inputs.lock.json").read_bytes()
     source, lock = strict_json(raw_run.decode("utf-8")), strict_json(raw_lock.decode("utf-8"))
     if (source.get("version") != 1 or source.get("kind") != "ci_repair_evaluation" or source.get("directory") != str(run_dir)
+            or source.get("strategy", "agent") != evaluation.get("strategy", "agent")
             or digest(raw_run) != evaluation["source_run_sha256"] or digest(raw_lock) != source["inputs_sha256"]
             or [(row["case_id"], row["split"]) for row in source["rows"]] != [(case["id"], case["split"]) for case in lock["cases"]]
             or [(row["case_id"], row["split"]) for row in evaluation["rows"]] != [(row["case_id"], row["split"]) for row in source["rows"]]):
@@ -85,7 +155,8 @@ def check_evaluation_case(evaluation_report, case_id):
     diagnosis_path = base / "diagnosis/report.json"
     diagnosis = load_checked_diagnosis(diagnosis_path)
     check_case_rules(base, case, diagnosis, source.get("rules_review_note"))
-    if (digest(diagnosis_path.read_bytes()) != original["diagnosis_sha256"]
+    if (diagnosis.get("strategy", "agent") != source.get("strategy", "agent")
+            or digest(diagnosis_path.read_bytes()) != original["diagnosis_sha256"]
             or digest((base / "public-baseline/report.json").read_bytes()) != original["baseline_sha256"]
             or any(original.get(key) != value for key, value in _dimensions(diagnosis_path.parent, diagnosis).items())
             or any(row.get(key) != value for key, value in original.items() if key != "outcome") or row.get("reviewed") is not True):
@@ -93,50 +164,23 @@ def check_evaluation_case(evaluation_report, case_id):
     reviews_raw = _read_reviews(plain_path(evaluation["reviews_source"]))
     if digest(reviews_raw) != evaluation["reviews_sha256"] or (directory / "reviews.json").read_bytes() != reviews_raw:
         raise ValueError("实际差异审阅记录变化。")
-    reviews = strict_json(reviews_raw.decode("utf-8-sig"))
-    if not isinstance(reviews, list) or len({item["case_id"] for item in reviews}) != len(reviews):
-        raise ValueError("审阅列表无效。")
-    selected = [item for item in reviews if item["case_id"] == case_id]
-    if len(selected) != 1 or selected[0]["proposal_sha256"] != original["proposal_sha256"] or digest((base / "diagnosis/proposal.diff").read_bytes()) != original["proposal_sha256"]:
+    notes = approved_reviews(source, reviews_raw)
+    if case_id not in notes or digest((base / "diagnosis/proposal.diff").read_bytes()) != original["proposal_sha256"]:
         raise ValueError("所选案例的差异审阅指纹不匹配。")
-    note = review_text(selected[0]["note"])
-    target = directory / case_id
-    public_path = target / "public/receipt.json"
-    if digest(public_path.read_bytes()) != row["public_retest"]["receipt_sha256"]:
-        raise ValueError("公开复验回执版本变化。")
-    public = _json(public_path)
-    checked, public = load_configured_verification(public_path, public, for_evaluation=True)
-    if (public["diagnosis_report"] != str(diagnosis_path) or public["review_note"] != note or checked != diagnosis
-            or any(row["public_retest"].get(key) != public.get(key) for key in ("status", "checks", "summary", "remaining_unaddressed"))):
-        raise ValueError("公开复验不属于所选诊断或审阅。")
-    settings = {**public["settings"], "test_paths": ["evaluation_tests"]}
-    if _json(target / "regression-config.json") != settings:
-        raise ValueError("独立回归测试范围/运行配置变化。")
-    old_manifest = {**case["project_manifest"], **{"evaluation_tests/" + key: value for key, value in case["regression_manifest"].items()}}
-    new_manifest = {**public["candidate_manifest"], **{"evaluation_tests/" + key: value for key, value in case["regression_manifest"].items()}}
-    before, baseline_report, old_files = _regression_run(target, "baseline", old_manifest, settings, note)
-    after, candidate_report, new_files = _regression_run(target, "candidate", new_manifest, settings, note)
-    expected = case_result(public, before, after)
-    if any(row.get(key) != value for key, value in expected.items()):
-        raise ValueError("评估结论与实际独立测试不一致。")
-    for label, report in (("baseline", baseline_report), ("candidate", candidate_report)):
-        if row["regression_runs"][label] != {key: report[key] for key in ("status", "summary", "directory")}:
-            raise ValueError("独立回归摘要被改写。")
-    if expected["outcome"] not in {"full_fix_verified", "partial_fix_verified"} or not expected["regression_clean"]:
+    note = notes[case_id]
+    public, files = _checked_retest(directory / case_id, case, row, diagnosis_path, diagnosis, note)
+    if row["outcome"] not in {"full_fix_verified", "partial_fix_verified"} or not row["regression_clean"]:
         raise ValueError("候选存在独立回归或未满足修复声明，禁止生成采纳回执。")
-    files = [path, directory / "reviews.json", target / "regression-config.json", public_path]
-    files += [public_path.parent / name for name in public["evidence"]]
-    files += [public_path.parent / (label + "-source") / name for label, manifest in
-        (("baseline", public["baseline_manifest"]), ("candidate", public["candidate_manifest"])) for name in manifest]
-    files += old_files + new_files
+    public_path = directory / case_id / "public/receipt.json"
+    files.extend([path, directory / "reviews.json"])
     evidence = {file.relative_to(directory).as_posix(): digest(plain_path(file).read_bytes()) for file in files}
     data = {"case_id": case_id, "evaluation_report": str(path), "evaluation_sha256": digest(path.read_bytes()),
         "source_run": str(run_dir), "source_run_sha256": digest(raw_run), "inputs_sha256": digest(raw_lock),
         "reviews_sha256": digest(reviews_raw), "public_receipt_sha256": digest(public_path.read_bytes()),
         "proposal_sha256": original["proposal_sha256"], "diagnosis_report": str(diagnosis_path),
         "diagnosis_sha256": digest(diagnosis_path.read_bytes()), "candidate_manifest": public["candidate_manifest"],
-        "all_failures_fixed": expected["outcome"] == "full_fix_verified", "remaining_unaddressed": public["remaining_unaddressed"],
-        "remaining_regression_failures": expected["regression"]["remaining_failures"], "outcome": expected["outcome"], "evidence": evidence}
+        "all_failures_fixed": row["outcome"] == "full_fix_verified", "remaining_unaddressed": public["remaining_unaddressed"],
+        "remaining_regression_failures": row["regression"]["remaining_failures"], "outcome": row["outcome"], "evidence": evidence}
     return diagnosis, data
 
 

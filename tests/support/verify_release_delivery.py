@@ -32,8 +32,9 @@ class FailedProcess:
         if stage == "create-venv":
             environment.mkdir()
             (environment / "pyvenv.cfg").write_text("include-system-site-packages = false\n", encoding="utf-8")
+        libraries = json.loads(command[-1]).values() if stage == "before-install" else ()
         info = {"prefix": str(environment), "base_prefix": sys.base_prefix, "executable": str(environment / "python-fixture"),
-                "user_site_enabled": False, "libraries_present": {name: False for name in ("openai", "anthropic", "dotenv")}}
+                "user_site_enabled": False, "libraries_present": {name: False for name in libraries}}
         return subprocess.CompletedProcess(command, 0, json.dumps(info), "")
 
 

@@ -1,6 +1,5 @@
 """定向验证只读并发、消息顺序和写入/权限屏障，不请求真实模型。"""
 
-import copy
 import io
 import tempfile
 import threading

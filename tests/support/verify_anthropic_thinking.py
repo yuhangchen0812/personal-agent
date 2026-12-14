@@ -1,11 +1,9 @@
 """使用合成思考/签名与真实 SDK，验证原样回传、实际工具和 v4 会话往返。"""
 
-import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 import io
 import json
-import os
 from pathlib import Path
 import sys
 import subprocess
@@ -21,13 +19,9 @@ if str(ROOT) not in sys.path:
 
 from tests.support.verify_dual_protocol import response
 from tests.support.verify_anthropic_stream import EventBody
-from personal_agent.config import get_model_settings
-from personal_agent.anthropic_adapter import parse_message
-from personal_agent.llm import get_model_message
 from personal_agent.main import run_repl
 from personal_agent.session import Session
 from personal_agent.tool_registry import execute_tool
-from personal_agent.usage import UsageStats
 
 
 def thinking_events(blocks, reason):
@@ -155,22 +149,3 @@ def verify_offline():
                 "fresh_process_session_loads": 2,
                 "signatures": "synthetic opaque strings; no cryptographic verification or real provider signature tested",
                 "temporary_files_removed_after_return": True}
-
-
-def verify_live_openai():
-    settings = get_model_settings()
-    if settings["protocol"] != "openai":
-        raise ValueError("该真实验证仅用于当前 OpenAI 兼容服务，不会把合成签名发送到真实 Anthropic 服务。")
-    signed = parse_message({"role": "assistant", "stop_reason": "end_turn", "content":
-                            [{"type": "thinking", "thinking": "synthetic-only", "signature": "opaque-fixture=="},
-                             {"type": "text", "text": "已保存演示上下文。"}]},
-                           tools_enabled=False, thinking={"type": "adaptive"}, model="offline-thinking")
-    messages = [{"role": "user", "content": "保存演示上下文。"}, signed,
-                {"role": "user", "content": "请只回复：跨协议继续验证-P9"}]
-    before = deepcopy(messages)
-    usage = UsageStats()
-    result = get_model_message(messages, on_usage=usage.record, max_tokens=64)
-    assert messages == before and "跨协议继续验证-P9" in result["content"]
-    return {"status": "passed", "validation": "real OpenAI-compatible API / synthetic prior Anthropic history / provider metadata removed from request",
-            "protocol": settings["protocol"], "model": settings["model"], "answer": result["content"],
-            "usage": vars(usage), "original_history_unchanged": True, "cost": "unknown; prices not configured"}

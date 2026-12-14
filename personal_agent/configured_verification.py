@@ -5,20 +5,16 @@ from pathlib import Path
 from .ci_diagnosis import load_checked_diagnosis
 from .configured_tests import RUNNER_INI, copy_snapshot, execute_configured_tests, load_test_config, test_command
 from .file_runtime import plain_path, write_json_atomic
-from .junit_import import load_junit_report
+from .junit_import import junit_outcomes, load_junit_report
 from .repair_verification import _outcomes, review_text
 from .restricted_process import execution_limits
 from .source_snapshot import PREFIX, digest, snapshot_sources
 
 
-def _identities(parsed):
-    return {item["test"]: item["outcome"] for item in parsed["mapping"]}
-
-
 def _result(report, baseline, candidate, run, unchanged):
     result = _outcomes(report, candidate, run, unchanged)
     original = load_junit_report(report["junit_source"]["path"])[2]
-    result["checks"]["baseline_reproduces_original_report"] = _identities(original) == _identities(baseline)
+    result["checks"]["baseline_reproduces_original_report"] = junit_outcomes(original) == junit_outcomes(baseline)
     okay = all(result["checks"].values())
     result["status"] = ("verified_with_test_config" if not result["remaining_unaddressed"] else "partial_fix_verified_with_test_config") if okay else "not_fixed"
     result["all_failures_fixed"] = okay and not result["remaining_unaddressed"]
@@ -78,7 +74,7 @@ def verify_configured_proposal(report_path, test_config, review_note, *, output_
             parsed = _run_checked(directory, label, settings, snapshot["manifest"], run)
             if label == "baseline":
                 original = load_junit_report(report["junit_source"]["path"])[2]
-                if _identities(parsed) != _identities(original) or run["returncode"] != 1:
+                if junit_outcomes(parsed) != junit_outcomes(original) or run["returncode"] != 1:
                     value.update(status="baseline_mismatch", baseline_summary=parsed["summary"])
                     break
                 actual_baseline = parsed
@@ -96,10 +92,11 @@ def verify_configured_proposal(report_path, test_config, review_note, *, output_
     return value
 
 
-def load_configured_verification(path, value, *, for_evaluation=False):
+def check_configured_runs(path, value):
+    """根据公开测试文件复算结果，也允许核对失败样本。这里只校验记录。"""
     if (value.get("kind") != "ci_repair_verification" or value.get("version") != 3 or value.get("directory") != str(path.parent)
-            or value.get("status") not in {"verified_with_test_config", "partial_fix_verified_with_test_config"}):
-        raise ValueError("配置复验尚未完整通过。")
+            or value.get("status") not in {"verified_with_test_config", "partial_fix_verified_with_test_config", "not_fixed"}):
+        raise ValueError("配置复验没有完整的测试记录。")
     review_text(value["review_note"])
     diagnosis_path = plain_path(value["diagnosis_report"])
     if digest(diagnosis_path.read_bytes()) != value["diagnosis_sha256"]:
@@ -122,6 +119,13 @@ def load_configured_verification(path, value, *, for_evaluation=False):
     expected = _result(report, old, new, value["runs"]["candidate"], True)
     if any(value.get(key) != item for key, item in expected.items()) or value["baseline_summary"] != old["summary"]:
         raise ValueError("配置复验声明与实际测试记录不一致。")
+    return report, value
+
+
+def load_configured_verification(path, value, *, for_evaluation=False):
+    if value.get("status") not in {"verified_with_test_config", "partial_fix_verified_with_test_config"}:
+        raise ValueError("配置复验尚未完整通过。")
+    report, value = check_configured_runs(path, value)
     if not for_evaluation:
         from .repair_provenance import require_independent_receipt
         require_independent_receipt(report)

@@ -1,9 +1,7 @@
-"""真实 SDK + 固定 HTTP 的协议演示；--live 另用当前配置做只读真实请求。"""
+"""真实 SDK + 固定 HTTP 的协议演示。"""
 
-import argparse
 import io
 import json
-import os
 import sys
 import tempfile
 from contextlib import redirect_stderr, redirect_stdout
@@ -17,12 +15,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from personal_agent.config import get_model_settings, load_model_config
-from personal_agent.llm import get_model_message
 from personal_agent.main import run_repl
 from personal_agent.session import Session
 from personal_agent.tool_registry import execute_tool
-from personal_agent.usage import UsageStats
 
 
 def response(content, reason="end_turn"):
@@ -98,30 +93,3 @@ def verify_offline():
                 "history": history, "request_settings": {key: requests[0][key] for key in ("model", "max_tokens", "stream", "thinking")},
                 "first_task_usage": {"prompt_tokens": 90, "completion_tokens": 15, "total_tokens": 105},
                 "temporary_files_removed_after_return": True}
-
-
-def verify_live():
-    from personal_agent.agent import run_agent_loop
-    from personal_agent.workspace import tool_workspace
-    config = load_model_config()
-    stats, observations = UsageStats(), []
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary).resolve()
-        (root / "playground").mkdir()
-        marker = "双协议接入验证-P7"
-        (root / "playground/protocol-check.txt").write_text(marker, encoding="utf-8")
-        messages = [{"role": "user", "content": "调用 read_file 读取 playground/protocol-check.txt，只回复文件中的验证词。"}]
-        def model(history, definitions):
-            return get_model_message(history, [tool for tool in definitions if tool["name"] == "read_file"], on_usage=stats.record)
-        def execute(name, arguments):
-            assert name == "read_file" and arguments["file_path"] == "playground/protocol-check.txt"
-            with tool_workspace(root):
-                result = execute_tool(name, arguments, mode="dontAsk")
-            observations.append({"name": name, "arguments": arguments, "result": result})
-            return result
-        with tool_workspace(root):
-            answer = run_agent_loop(messages, model, tool_executor=execute, max_turns=3)
-        assert observations and marker in answer
-    return {"protocol": config["protocol"], "model": config["model"], "status": "passed",
-            "validation": "real model API / real read_file / isolated temporary file",
-            "answer": answer, "trace": observations, "usage": vars(stats), "cost": "unknown; prices not configured"}

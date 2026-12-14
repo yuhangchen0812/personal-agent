@@ -1,13 +1,11 @@
 """受控修复的离线功能验收；真实 pytest/文件/启动器，诊断模型固定。"""
 
-import argparse
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -18,10 +16,9 @@ from tests.support.verify_delivery import isolated
 from personal_agent import ci_repair
 from personal_agent.ci_diagnosis import load_checked_diagnosis, run_ci_diagnosis
 from personal_agent.file_runtime import write_json_atomic
-from personal_agent.junit_import import parse_junit
 from personal_agent.pytest_demo import DEMO, execute_pytest
 from personal_agent.repair_verification import verify_demo_proposal
-from personal_agent.source_snapshot import digest, snapshot_sources
+from personal_agent.source_snapshot import snapshot_sources
 
 
 NOTE = "已审阅实际差异：仅预期函数体改动，测试断言、导入、签名及配置保持；在已知演示副本复验。"

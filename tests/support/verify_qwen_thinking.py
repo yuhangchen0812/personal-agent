@@ -21,7 +21,7 @@ from tests.support.verify_cli_config import invoke
 from tests.support.verify_delivery import isolated
 from personal_agent.agent import run_agent_loop
 from personal_agent.anthropic_adapter import prepare_messages
-from personal_agent.config import get_model_settings, model_config_scope
+from personal_agent.config import model_config_scope
 from personal_agent.file_runtime import write_json_atomic
 from personal_agent.llm import get_model_message, stream_model_message
 from personal_agent.model_content import without_provider_state

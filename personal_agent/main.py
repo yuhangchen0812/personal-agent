@@ -209,10 +209,13 @@ def _run_repl(
             return f"{TOOL_ERROR_PREFIX}当前子任务能力范围未开放 MCP 工具。"
         return execute_with_permissions(name, arguments, allow_skill_fork=False)
 
+    def subagent_model(history, definitions):
+        return call_model_with_context(history, definitions, purpose="subagent")
+
     def delegate_skill(prepared: PreparedSkillCall) -> str:
         print(f"正在执行 fork 技能：{prepared.skill.name}……")
         result = run_fork_skill(
-            prepared, lambda history, definitions: call_model_with_context(history, definitions, for_subagent=True),
+            prepared, subagent_model,
             execute_subagent_tool, max_turns=max_turns,
         )
         print(f"fork 技能 {prepared.skill.name} 已返回结果。")
@@ -220,16 +223,15 @@ def _run_repl(
 
     def delegate_agent(prompt: str, agent_type: str) -> str:
         print(f"正在执行 {agent_type} 子任务……")
-        model = lambda history, definitions: call_model_with_context(history, definitions, for_subagent=True)
         try:
             if agent_type in BUILTIN_AGENT_TYPES:
                 runner = {"explore": run_explore_agent, "plan": run_plan_agent, "general": run_general_agent}[agent_type]
-                result = runner(prompt, model, execute_subagent_tool, max_turns=max_turns)
+                result = runner(prompt, subagent_model, execute_subagent_tool, max_turns=max_turns)
             else:
                 definition = request_context.custom_agents.get(agent_type)
                 if definition is None:
                     return f"{TOOL_ERROR_PREFIX}本轮没有可用的自定义 Agent：{agent_type}。"
-                result = run_custom_agent(prompt, definition, model, execute_subagent_tool, max_turns=max_turns)
+                result = run_custom_agent(prompt, definition, subagent_model, execute_subagent_tool, max_turns=max_turns)
         except PlanFormatError as error:
             return f"{TOOL_ERROR_PREFIX}plan 子任务输出格式无效：{error}"
         print(f"{agent_type} 子任务已返回结果。")
@@ -248,7 +250,7 @@ def _run_repl(
 
 
     def summarize_context(request: list[dict]) -> dict:
-        return call_model_with_context(request, [], for_compaction=True)
+        return call_model_with_context(request, [], purpose="compaction")
 
 
     def perform_compaction() -> bool:
@@ -520,7 +522,7 @@ def _run_repl(
             run_skill_feedback_command(
                 command, user_input, evolution, messages=messages,
                 session_name=session.name if session else None,
-                draft_model=lambda request: call_model_with_context(request, [], for_skill_draft=True),
+                draft_model=lambda request: call_model_with_context(request, [], purpose="skill_draft"),
                 model_name=model_settings["model"],
             )
             continue

@@ -15,17 +15,33 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def runtime_requirements(project: Path) -> dict[str, str]:
+    """环境诊断和独立安装验收共用同一份依赖清单。"""
+    packages = {}
+    seen = set()
+    for line in (project / "requirements.txt").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+-]+)", line)
+        if match is None:
+            raise ValueError("交付检查只接受明确锁定的运行依赖。")
+        name, expected = match.groups()
+        canonical = re.sub(r"[-_.]+", "-", name).lower()
+        if canonical in seen:
+            raise ValueError(f"重复的运行依赖 {name}。")
+        seen.add(canonical)
+        packages[name] = expected
+    if not packages:
+        raise ValueError("运行依赖清单不能为空。")
+    return packages
+
+
 def doctor(*, target="runtime"):
     if target not in {"runtime", "container"}:
         raise ValueError("环境目标仅支持 runtime/container。")
     packages = []
-    for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
-        if not line.strip() or line.startswith("#"):
-            continue
-        match = re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.+-]+)", line.strip())
-        if match is None:
-            raise ValueError("交付检查只接受明确锁定的运行依赖。")
-        name, expected = match.groups()
+    for name, expected in runtime_requirements(ROOT).items():
         try:
             installed = version(name)
         except PackageNotFoundError:

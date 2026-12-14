@@ -1,6 +1,5 @@
 """实际 pytest 失败/修复两轮 → JUnit → JSONL → CI；默认固定模型，--live 才请求模型。"""
 
-import argparse
 from importlib.metadata import version
 import json
 from pathlib import Path
@@ -8,7 +7,6 @@ import shutil
 import sys
 import tempfile
 from unittest.mock import patch
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:

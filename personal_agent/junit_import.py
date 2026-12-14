@@ -108,6 +108,11 @@ def parse_junit(raw):
         "error_nodes": sum(item["outcome"] == "error" for item in mapping)}}
 
 
+def junit_outcomes(parsed):
+    """按唯一测试标识比较原报告和重跑结果，忽略 XML 中的排列顺序。"""
+    return {item["test"]: item["outcome"] for item in parsed["mapping"]}
+
+
 def load_junit_report(xml_path):
     raw, source = _read_xml(xml_path)
     parsed = parse_junit(raw)

@@ -1,6 +1,5 @@
-"""固定模型验证单次 CLI/启动脚本；--live 另执行当前配置的真实只读任务。"""
+"""固定模型验证单次 CLI/启动脚本。"""
 
-import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 import io
@@ -18,7 +17,6 @@ if str(ROOT) not in sys.path:
 
 from personal_agent.main import main
 from personal_agent.session import Session
-from personal_agent.single_run import run_once
 
 
 def invoke(arguments):
@@ -119,16 +117,3 @@ def verify_offline():
             "stdout_clean": True, "terminal_input_calls": 0, "model_requests": len(requests),
             "stream_stdout_clean": True, "exit_prompt_is_literal": True,
             "launchers": launcher_checks()}
-
-
-def verify_live():
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary).resolve()
-        (root / "playground").mkdir()
-        (root / "playground/once.txt").write_text("单次任务验证-C10", encoding="utf-8")
-        with patch("personal_agent.tools.PROJECT_ROOT", root), patch("personal_agent.main.discover_skills", return_value=([], [])):
-            report = run_once("调用 read_file 读取 playground/once.txt，只回复文件中的验证词。", max_turns=3,
-                              permission_mode="dontAsk", deny=["agent", "skill", "run_shell", "write_file", "edit_file", "enter_plan_mode", "exit_plan_mode", "compact_context"])
-        assert report["status"] == "completed" and "单次任务验证-C10" in report["answer"]
-        assert any(row["name"] == "read_file" for row in report["tool_trace"])
-    return {"validation": "real current model API / real read_file / isolated temporary file", "report": report}

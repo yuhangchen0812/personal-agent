@@ -1,6 +1,5 @@
-"""版本化显式规则的真实本地闭环；--live 只收集模型诊断，候选另审。"""
+"""版本化显式规则的真实本地闭环。"""
 
-import argparse
 import json
 from pathlib import Path
 import re
@@ -8,7 +7,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -21,9 +19,8 @@ from personal_agent.diagnosis_contract import RUN, FAILURES
 from personal_agent.file_runtime import write_json_atomic
 from personal_agent.repair_eval import load_run, run_evaluation, verify_evaluation
 from personal_agent.repair_eval_gate import issue_evaluation_receipt
-from personal_agent.repair_eval_suite import load_suite
 from personal_agent.rule_evidence import RULES
-from personal_agent.source_snapshot import PREFIX, digest, snapshot_sources
+from personal_agent.source_snapshot import PREFIX, snapshot_sources
 
 SUITE = ROOT / "tests/fixtures/rule-evidence/suite.json"
 NOTE = "已审阅自编本地项目/测试，允许基线执行，实际候选另审。"

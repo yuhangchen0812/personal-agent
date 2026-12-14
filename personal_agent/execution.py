@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import sys
+from typing import Literal
 
 from .agent_config import AgentDefinition
 from .conversation import ConversationState
@@ -51,6 +52,16 @@ class RequestContext:
         return messages, definitions
 
 
+RequestPurpose = Literal["chat", "subagent", "compaction", "skill_draft", "skill_eval", "skill_judge", "skill_task_eval"]
+_AUXILIARY_PROMPTS = {
+    "compaction": "正在生成接续摘要……",
+    "skill_draft": "正在生成技能候选草稿……",
+    "skill_eval": "正在回放技能方法……",
+    "skill_judge": "正在评审回放回答……",
+    "skill_task_eval": "正在回放文件工具任务……",
+}
+
+
 @dataclass
 class ModelRequests:
     """统一请求前预算检查和 finally 用量累计；不同用途保留各自的上下文范围。"""
@@ -96,12 +107,12 @@ class ModelRequests:
         return self.model_with_progress(messages, definitions, on_usage=on_usage)
 
     def call(
-        self, messages: list[dict], definitions: list[dict], *, for_compaction: bool = False,
-        for_subagent: bool = False, for_skill_draft: bool = False, for_skill_eval: bool = False,
-        for_skill_judge: bool = False, for_skill_task_eval: bool = False,
+        self, messages: list[dict], definitions: list[dict], *, purpose: RequestPurpose = "chat",
         on_usage_observer: UsageCallback | None = None,
     ) -> dict:
         # 未发出的请求不计为缺失用量；失败和取消也保留已报告用量。
+        if purpose not in _AUXILIARY_PROMPTS and purpose not in ("chat", "subagent"):
+            raise ValueError("未知的模型请求用途。")
         self.before_request()
         reported = None
 
@@ -110,14 +121,12 @@ class ModelRequests:
             reported = usage
 
         try:
-            if for_skill_task_eval:
-                print("正在回放文件工具任务……")
-                return self.raw_model(messages, definitions, on_usage=capture_usage, max_tokens=self.evaluation_settings["max_tokens"])
-            if for_compaction or for_skill_draft or for_skill_eval or for_skill_judge:
-                print("正在评审回放回答……" if for_skill_judge else "正在回放技能方法……" if for_skill_eval else "正在生成技能候选草稿……" if for_skill_draft else "正在生成接续摘要……")
-                return self.raw_model(messages, on_usage=capture_usage, max_tokens=self.evaluation_settings["max_tokens"])
-            if for_subagent:
-                # 子任务使用自己的消息和非流式响应，共用同一预算检查及 finally 用量累计。
+            if purpose in _AUXILIARY_PROMPTS:
+                print(_AUXILIARY_PROMPTS[purpose])
+                # 仅文件任务回放允许调用工具，其他辅助请求只接受文本。
+                args = (messages, definitions) if purpose == "skill_task_eval" else (messages,)
+                return self.raw_model(*args, on_usage=capture_usage, max_tokens=self.evaluation_settings["max_tokens"])
+            if purpose == "subagent":
                 return self.model_with_progress(messages, definitions, on_usage=capture_usage)
             return self.request(messages, definitions, capture_usage)
         finally:

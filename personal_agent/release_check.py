@@ -9,23 +9,27 @@ import subprocess
 import sys
 import zipfile
 
+from .delivery import runtime_requirements
+
 
 CHECKS = {"fresh_environment_empty", "pip_dependencies_consistent", "imports_from_extracted_project_and_new_venv",
           "doctor_ready_without_credentials", "agent_help_available", "offline_files_plan_session_restore",
           "sigterm_single_run_rollback", "source_package_unchanged"}
+IMPORT_NAMES = {"python-dotenv": "dotenv", "langgraph": "langgraph.graph"}
 INFO = """import importlib.util,json,site,sys
-from pathlib import Path
+modules = json.loads(sys.argv[1]).values()
 print(json.dumps({'prefix':sys.prefix,'base_prefix':sys.base_prefix,'executable':sys.executable,
- 'user_site_enabled':site.ENABLE_USER_SITE,'libraries_present':{name:importlib.util.find_spec(name) is not None for name in ('openai','anthropic','dotenv')}}))
+ 'user_site_enabled':site.ENABLE_USER_SITE,'libraries_present':{name:importlib.util.find_spec(name.split('.')[0]) is not None for name in modules}}))
 """
-PROVENANCE = """import importlib.metadata as md,json,site,sys
+PROVENANCE = """from importlib import import_module, metadata as md
+import json,site,sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
-import personal_agent,openai,anthropic,dotenv
+modules = json.loads(sys.argv[2])
 print(json.dumps({'prefix':sys.prefix,'base_prefix':sys.base_prefix,'executable':sys.executable,
  'user_site_enabled':site.ENABLE_USER_SITE,
- 'modules':{m.__name__:str(Path(m.__file__).resolve()) for m in (personal_agent,openai,anthropic,dotenv)},
- 'versions':{name:md.version(name) for name in ('openai','anthropic','python-dotenv')},
+ 'modules':{name:str(Path(import_module(name).__file__).resolve()) for name in ('personal_agent', *modules.values())},
+ 'versions':{name:md.version(name) for name in modules},
  'installed':{d.metadata['Name']:d.version for d in md.distributions()}}))
 """
 PROBE = "import runpy,sys; sys.path.insert(0,sys.argv[1]); sys.argv=['container_probe',*sys.argv[2:]]; runpy.run_module('personal_agent.container_probe',run_name='__main__')"
@@ -94,6 +98,10 @@ def _check_source(directory):
             raise ValueError("解压源码与运行包指纹不一致。")
 
 
+def _module_names(requirements):
+    return {name: IMPORT_NAMES.get(name, name.replace("-", "_")) for name in requirements}
+
+
 def _check_identity(directory, info, *, before=False):
     project = directory / "project"
     environment = project / ".venv"
@@ -103,15 +111,16 @@ def _check_identity(directory, info, *, before=False):
     config = (environment / "pyvenv.cfg").read_text(encoding="utf-8").lower()
     if "include-system-site-packages = false" not in config:
         raise ValueError("新环境不得继承全局 site-packages。")
+    expected = runtime_requirements(project)
+    modules = set(_module_names(expected).values())
     if before:
-        if set(info["libraries_present"]) != {"openai", "anthropic", "dotenv"} or any(info["libraries_present"].values()):
+        if set(info["libraries_present"]) != modules or any(info["libraries_present"].values()):
             raise ValueError("安装前不应已存在 SDK 依赖。")
         return
     if Path(info["modules"]["personal_agent"]).resolve() != project / "personal_agent/__init__.py":
         raise ValueError("应用并非来自本次解压副本。")
-    if any(not _inside(info["modules"][name], environment) for name in ("openai", "anthropic", "dotenv")):
+    if not modules <= info["modules"].keys() or any(not _inside(info["modules"][name], environment) for name in modules):
         raise ValueError("SDK 并非来自新虚拟环境。")
-    expected = dict(line.split("==") for line in (project / "requirements.txt").read_text().splitlines() if line.strip())
     if info["versions"] != expected:
         raise ValueError("SDK 版本与直接锁定依赖不一致。")
 
@@ -142,9 +151,10 @@ def run_release_check(output_dir, *, _runner_factory=None):
         with zipfile.ZipFile(package["archive"]) as archive:
             archive.extractall(project)  # 仅解压刚核验过的自产包。
         _check_source(directory)
+        modules = json.dumps(_module_names(runtime_requirements(project)))
         record("create-venv", [sys.executable, "-X", "utf8", "-I", "-m", "venv", "--copies", str(project / ".venv")], timeout=120)
         python = str(project / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"))
-        before = json.loads(record("before-install", [python, "-X", "utf8", "-I", "-B", "-c", INFO]).stdout)
+        before = json.loads(record("before-install", [python, "-X", "utf8", "-I", "-B", "-c", INFO, modules]).stdout)
         _check_identity(directory, before, before=True); _write(directory / "before-install-info.json", before)
         report["checks"]["fresh_environment_empty"] = True
         record("install", [python, "-X", "utf8", "-m", "pip", "install", "--no-input", "--disable-pip-version-check", "--only-binary=:all:",
@@ -154,7 +164,7 @@ def run_release_check(output_dir, *, _runner_factory=None):
         report["checks"]["pip_dependencies_consistent"] = True
         frozen = record("freeze", [python, "-X", "utf8", "-m", "pip", "freeze", "--all"]).stdout
         (directory / "freeze.txt").write_text(frozen, encoding="utf-8")
-        info = json.loads(record("provenance", [python, "-X", "utf8", "-I", "-B", "-c", PROVENANCE, str(project)]).stdout)
+        info = json.loads(record("provenance", [python, "-X", "utf8", "-I", "-B", "-c", PROVENANCE, str(project), modules]).stdout)
         _check_identity(directory, info); _write(directory / "environment.json", info)
         report["checks"]["imports_from_extracted_project_and_new_venv"] = True
         doctor = json.loads(record("doctor", [python, "-X", "utf8", "-E", "-s", "-B", str(project / "run_demo.py"), "doctor"]).stdout)

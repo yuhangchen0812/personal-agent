@@ -1,13 +1,11 @@
 """独立回归采纳门槛：固定诊断、真实复验/文件/CLI；不请求外部模型。"""
 
-import argparse
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -49,7 +47,7 @@ def reject(action):
 def verify_workflow():
     with tempfile.TemporaryDirectory(prefix="eval-adoption-中文 空格-") as temporary:
         root = Path(temporary).resolve()
-        result = fixture(root)
+        fixture(root)
         path = root / "evaluation/report.json"
         raw_run, raw_result = (root / "run/report.json").read_bytes(), path.read_bytes()
         before = {name: snapshot_sources(root / "run/cases" / name / "project")["files"] for name in ("dev-01", "dev-02", "holdout-01")}

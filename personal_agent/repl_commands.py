@@ -55,7 +55,7 @@ def run_skill_evaluation_command(
         if command == "/skill-eval-tools" and len(parts) == 3:
             report = evaluator.evaluate_tools(
                 parts[1], parts[2],
-                lambda request, definitions, observer: call_model(request, definitions, for_skill_task_eval=True, on_usage_observer=observer),
+                lambda request, definitions, observer: call_model(request, definitions, purpose="skill_task_eval", on_usage_observer=observer),
                 model_settings=model_settings,
                 **tool_options,
             )
@@ -64,10 +64,10 @@ def run_skill_evaluation_command(
         elif command in {"/skill-eval", "/skill-eval-judge"} and len(parts) == 3:
             report = evaluator.evaluate(
                 parts[1], parts[2],
-                lambda request, observer: call_model(request, [], for_skill_eval=True, on_usage_observer=observer),
+                lambda request, observer: call_model(request, [], purpose="skill_eval", on_usage_observer=observer),
                 model_settings=model_settings,
                 prices=tool_options["prices"],
-                judge_model=(lambda request, observer: call_model(request, [], for_skill_judge=True, on_usage_observer=observer)) if command == "/skill-eval-judge" else None,
+                judge_model=(lambda request, observer: call_model(request, [], purpose="skill_judge", on_usage_observer=observer)) if command == "/skill-eval-judge" else None,
             )
             print(format_evaluation(report))
             print(f"报告：{evaluator._path(report['id'])}")

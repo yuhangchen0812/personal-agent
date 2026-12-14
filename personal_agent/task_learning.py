@@ -261,7 +261,7 @@ def _comparison(path, pack, frozen, split):
     expected = [(case, variant) for case in cases for variant in ("baseline", "candidate")]
     if len(report["rows"]) != len(expected):
         raise ValueError("成对报告遗漏或增加案例。")
-    for row, (case, variant) in zip(report["rows"], expected):
+    for row, (case, variant) in zip(report["rows"], expected, strict=True):
         if row["case_id"] != case["id"] or row["variant"] != variant:
             raise ValueError("成对报告案例或方法不匹配。")
         _inspect(row, case, path.parent)

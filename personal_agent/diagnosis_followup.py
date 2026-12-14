@@ -6,17 +6,13 @@ from pathlib import Path
 import sys
 
 from .file_runtime import plain_path, write_json_atomic
-from .junit_import import load_junit_report
+from .junit_import import junit_outcomes, load_junit_report
 from .source_snapshot import digest, snapshot_sources
 from .structured_output import strict_json
 
 
 def _json(path):
     return strict_json(plain_path(path).read_text(encoding="utf-8"))
-
-
-def _identities(parsed):
-    return {item["test"]: item["outcome"] for item in parsed["mapping"]}
 
 
 def prepare_parent(path, manifest, rules, parsed=None, *, ancestry=()):
@@ -27,7 +23,7 @@ def prepare_parent(path, manifest, rules, parsed=None, *, ancestry=()):
     addressed = {name for edit in parent["diagnosis"]["edits"] for name in edit["addresses"]}
     if parent["source_manifest"] != manifest or set(parent["failed"]) <= addressed:
         raise ValueError("父诊断必须具有同一源码快照及未覆盖的失败项。")
-    if parsed is not None and _identities(load_junit_report(parent["junit_source"]["path"])[2]) != _identities(parsed):
+    if parsed is not None and junit_outcomes(load_junit_report(parent["junit_source"]["path"])[2]) != junit_outcomes(parsed):
         raise ValueError("父子诊断的基线测试身份或结果类型不同。")
     if rules is None:
         raise ValueError("补据接续必须显式提供新规则与规则审阅说明。")
@@ -100,7 +96,7 @@ def _verification(path, diagnosis_path):
     parsed = load_junit_report(public["runs"]["candidate"]["xml"])[2]
     if raw != path.read_bytes():
         raise ValueError("测试凭据在比较期间变化。")
-    return {"state": receipt["status"], "all_failures_fixed": receipt["all_failures_fixed"], "candidate_tests": _identities(parsed),
+    return {"state": receipt["status"], "all_failures_fixed": receipt["all_failures_fixed"], "candidate_tests": junit_outcomes(parsed),
         "summary": parsed["summary"], "independent": independent}, {"path": str(path), "sha256": digest(raw)}
 
 
@@ -125,14 +121,17 @@ def comparison_data(parent_path, diagnosis_path, parent_verification=None, verif
     rule_delta = {"added": sorted(new_rules.keys() - old_rules.keys()), "removed": sorted(old_rules.keys() - new_rules.keys()),
         "changed": sorted(key for key in old_rules.keys() & new_rules.keys() if old_rules[key] != new_rules[key]),
         "before_source": parent.get("rules_source"), "after_source": child.get("rules_source")}
+
+    def decision(report, item):
+        edits = [edit for edit in report["diagnosis"]["edits"] if item["test"] in edit["addresses"]]
+        return {"status": item["status"], "missing_information": item.get("missing_information", []), "recommendation": item["recommendation"],
+            "addressed": bool(edits), "rule_ids": sorted({identity for edit in edits for identity in edit.get("rule_ids", [])})}
+
+    updated = {item["test"]: item for item in child["diagnosis"]["failures"]}
     rows = []
     for before in parent["diagnosis"]["failures"]:
-        after = next(item for item in child["diagnosis"]["failures"] if item["test"] == before["test"])
         test = before["test"]
-        def decision(report, item):
-            edits = [edit for edit in report["diagnosis"]["edits"] if test in edit["addresses"]]
-            return {"status": item["status"], "missing_information": item.get("missing_information", []), "recommendation": item["recommendation"],
-                "addressed": bool(edits), "rule_ids": sorted({identity for edit in edits for identity in edit.get("rule_ids", [])})}
+        after = updated[test]
         rows.append({"test": test, "before": decision(parent, before), "after": decision(child, after),
             "candidate_retest_before": old_tests["candidate_tests"].get(test, "not_observed"),
             "candidate_retest_after": new_tests["candidate_tests"].get(test, "not_observed")})

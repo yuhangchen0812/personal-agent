@@ -31,7 +31,7 @@ def verify_workflow():
         rules = SUITE.parent / "dev-metering/rules.json"
         config = SUITE.parent / "test-config.json"
         before = snapshot_sources(source)["files"]
-        baseline = run_project_tests(source, config, NOTE, output_dir=root / "baseline")
+        run_project_tests(source, config, NOTE, output_dir=root / "baseline")
         xml = root / "baseline/run.xml"
         xml_raw = xml.read_bytes()
         parent = run_ci_diagnosis(xml, source, call_model=old_model(), max_turns=4, output_dir=root / "parent")

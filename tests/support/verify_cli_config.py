@@ -1,6 +1,5 @@
-"""CLI 配置作用域：真实 SDK/固定 HTTP；--live 另做一次真实千问短请求。"""
+"""CLI 配置作用域：真实 SDK/固定 HTTP。"""
 
-import argparse
 import io
 import json
 import os
@@ -22,7 +21,6 @@ if str(ROOT) not in sys.path:
 from tests.support.verify_delivery import isolated, message
 from tests.support.verify_dual_protocol import response
 from personal_agent.config import get_model_settings, model_config_scope
-from personal_agent.llm import get_model_message, stream_model_message
 from personal_agent.main import main
 from personal_agent.session import Session
 from personal_agent.skill_eval import REPLAY_PROMPT, SkillEvaluator
@@ -257,16 +255,3 @@ def verify_protocol_and_permissions():
                     "requests": requests, "permissions": permissions, "invalid_inputs_before_resources": len(invalid),
                     "protocol_key_selected": True, "scope_restored_after_error": True,
                     "remote_anthropic": "not_run; no configured remote credentials/model"}
-
-
-def verify_live():
-    settings = get_model_settings()
-    if settings["protocol"] != "openai":
-        return {"status": "skipped", "reason": "current protocol is not openai; no endpoint guessing"}
-    with tempfile.TemporaryDirectory(prefix="personal-cli-live-") as temporary, isolated(Path(temporary).resolve()):
-        code, output, errors = invoke(["--protocol", "openai", "--model", settings["model"], "--api-base", settings["base_url"],
-            "--max-output-tokens", "64", "--dont-ask", "--max-turns", "2", "--prompt", "不要调用工具，只原样回复 CLI_SCOPE_OK。", "--output-format", "json"])
-        report = json.loads(output)
-        assert code == 0 and report["status"] == "completed" and report["answer"] == "CLI_SCOPE_OK", errors
-        assert report["model"]["max_tokens"] == 64
-        return {"status": "passed", "validation": "real current OpenAI-compatible API via actual CLI flags", "runtime": report}

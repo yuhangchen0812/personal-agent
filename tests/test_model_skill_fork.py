@@ -1,6 +1,5 @@
 """模型 fork 两条主流程：主线程屏障与隔离，以及权限/预算/取消。"""
 
-import copy
 import io
 import json
 import tempfile

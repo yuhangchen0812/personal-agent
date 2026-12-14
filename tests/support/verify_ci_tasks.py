@@ -1,6 +1,5 @@
-"""CI 文件任务包：固定模型主流程/失败边界；--live 另外运行真实全部样本。"""
+"""CI 文件任务包：固定模型主流程/失败边界。"""
 
-import argparse
 from copy import deepcopy
 from decimal import Decimal
 import json
@@ -10,14 +9,12 @@ import shutil
 import sys
 import tempfile
 from unittest.mock import patch
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tests.support.verify_delivery import isolated, message
-from personal_agent import task_runner
 from personal_agent.task_runner import load_task_pack, run_task_pack
 from personal_agent.usage import TokenPrices
 from personal_agent.workspace import project_root

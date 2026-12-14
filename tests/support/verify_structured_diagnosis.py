@@ -1,6 +1,5 @@
 """双协议真实 SDK/固定 HTTP 的结构化诊断、工具读取和错误留档；无外部请求。"""
 
-import argparse
 from copy import deepcopy
 from decimal import Decimal
 import json
@@ -8,7 +7,6 @@ from pathlib import Path
 import sys
 import tempfile
 from unittest.mock import patch
-from uuid import uuid4
 
 import httpx2
 from openai import OpenAI

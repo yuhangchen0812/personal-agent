@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Iterator
+from heapq import nsmallest
 from pathlib import Path
 
 from .cancellation import check_cancelled
@@ -292,6 +293,24 @@ def run_shell(command: str, cwd: str = "playground", timeout: float = 30) -> str
         return f"{SHELL_ERROR_PREFIX}无法执行命令（{type(error).__name__}）。"
 
 
+def _matching_files(base: Path, pattern: str) -> Iterator[str]:
+    # 常用递归模式可以在进入目录前排除 .venv 等目录，其他模式保留 Path.glob 语义。
+    parts = Path(pattern).parts
+    if len(parts) == 2 and parts[0] == "**" and "**" not in parts[1] and not pattern.endswith(("/", "\\")):
+        for candidate in _iter_search_files(base):
+            if fnmatch.fnmatch(candidate.name, parts[1]):
+                yield candidate.relative_to(base).as_posix()
+        return
+    for candidate in base.glob(pattern):
+        check_cancelled()
+        try:
+            checked = _resolve_read_path(str(candidate))
+        except ValueError:
+            continue
+        if checked.is_file():
+            yield candidate.relative_to(base).as_posix()
+
+
 def list_files(pattern: str, path: str = ".") -> str:
     """列出目录内符合 glob 的文件，返回相对于该目录的路径字符串。"""
     check_cancelled()
@@ -307,19 +326,10 @@ def list_files(pattern: str, path: str = ".") -> str:
         if not base.is_dir():
             return f"{LIST_ERROR_PREFIX}目录不存在或路径不是目录：{path}"
 
-        files = []
-        for candidate in base.glob(pattern):
-            check_cancelled()
-            try:
-                checked = _resolve_read_path(str(candidate))
-            except ValueError:
-                continue
-            if checked.is_file():
-                files.append(candidate.relative_to(base).as_posix())
-
+        # 仅保留按路径排序的前 200 项及一个截断标记。
+        files = nsmallest(201, _matching_files(base, pattern))
         if not files:
             return f"未找到匹配 {pattern!r} 的文件；可尝试 **/*，无匹配不代表目录为空。"
-        files.sort()
         result = "\n".join(files[:200])
         if len(files) > 200:
             result += "\n[仅显示前 200 个文件。]"

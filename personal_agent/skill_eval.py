@@ -90,9 +90,9 @@ def select_with_judge(report: dict) -> dict:
             decision = "candidate_blocked_by_rules"
         elif any(row["judge"]["score"] < 3 for row in proposed):
             decision = "candidate_blocked_by_judge"
-        elif any(b["judge"]["score"] < a["judge"]["score"] for a, b in zip(baseline, proposed)):
+        elif any(b["judge"]["score"] < a["judge"]["score"] for a, b in zip(baseline, proposed, strict=True)):
             decision = "baseline_retained"
-        elif any(b["judge"]["score"] > a["judge"]["score"] or b["score"] > a["score"] for a, b in zip(baseline, proposed)):
+        elif any(b["judge"]["score"] > a["judge"]["score"] or b["score"] > a["score"] for a, b in zip(baseline, proposed, strict=True)):
             decision = "candidate_selected"
         else:
             decision = "baseline_retained"
@@ -270,7 +270,7 @@ class SkillEvaluator:
                     continue
                 request = [{"role": "system", "content": REPLAY_PROMPT + resolve_skill_prompt(skill, case["prompt"])},
                            {"role": "user", "content": case["prompt"]}]
-                _run_request(row, request, call_model, prices, lambda text: score_response(text, case["rules"]))
+                _run_request(row, request, call_model, prices, lambda text, rules=case["rules"]: score_response(text, rules))
                 last = row
                 if row["status"] == "complete" and judge_model is not None:
                     judge_request = [{"role": "system", "content": JUDGE_PROMPT},
@@ -300,7 +300,7 @@ class SkillEvaluator:
             decision = "candidate_better_on_suite"
         elif base["passed_cases"] == base["total"] and base["mean_score"] > proposed["mean_score"]:
             decision = "baseline_better_on_suite"
-        elif all(a["score"] == b["score"] for a, b in zip(report["rows"][::2], report["rows"][1::2])):
+        elif all(a["score"] == b["score"] for a, b in zip(report["rows"][::2], report["rows"][1::2], strict=True)):
             decision = "tie_on_suite"
         else:
             decision = "mixed_results"

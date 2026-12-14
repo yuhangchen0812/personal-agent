@@ -1,4 +1,4 @@
-"""独立会话记忆：固定模型联合流程/新进程恢复；--live 另验证真实生成与接续。"""
+"""独立会话记忆：固定模型联合流程/新进程恢复。"""
 
 import argparse
 from copy import deepcopy
@@ -15,12 +15,9 @@ if str(ROOT) not in sys.path:
 
 from tests.support.verify_delivery import isolated, message
 from tests.support.verify_repl_commands import invoke
-from personal_agent.config import get_model_settings
-from personal_agent.llm import get_model_message
 from personal_agent.session import Session
 from personal_agent.session_memory import MEMORY_PROMPT, SessionMemoryStore, generate_memory, validate_reference
 from personal_agent.tool_registry import execute_tool
-from personal_agent.usage import UsageStats
 
 
 SETTINGS = {"protocol": "openai", "model": "fixed-session-memory", "base_url": "https://example.invalid"}
@@ -245,48 +242,6 @@ def verify_failures_and_compatibility():
                     "bad_json_keeps_history": True, "failed_publication_does_not_activate_orphan": True, "zero_budget_blocks_request": True,
                     "tampered_record_fails_before_model_or_mcp": True, "source_integrity_checked": True,
                     "session_binding_and_id_checked": True, "v5_text_and_provider_state_roundtrip": True}
-
-
-def verify_live():
-    settings, requests, usage = get_model_settings(), [], UsageStats()
-    with tempfile.TemporaryDirectory(prefix="personal-session-memory-live-") as temporary:
-        root = Path(temporary).resolve()
-        with isolated(root):
-            (root / "playground").mkdir()
-            target = root / "playground/source.txt"
-            target.write_text("verified-blue", encoding="utf-8")
-            observed = execute_tool("read_file", {"file_path": "playground/source.txt"})
-            session = Session("live-memory", with_tools=True)
-            session.create()
-            history = [{"role": "user", "content": "固定来源任务：核对 playground/source.txt，保留任务标识 KEEP-R17。" + "已提供的背景材料。" * 600},
-                message(("seed-read", "read_file", {"file_path": "playground/source.txt"})),
-                {"role": "tool", "tool_call_id": "seed-read", "content": observed},
-                {"role": "assistant", "content": "已观察文件，未执行写入。"},
-                {"role": "user", "content": "接下来等待明确要求。"}, {"role": "assistant", "content": "等待。"}]
-            session.save(history)
-            def model(messages, definitions=None, *, on_usage, **options):
-                row = {"kind": "memory" if messages[0]["content"] == MEMORY_PROMPT else "resume", "tools_provided": bool(definitions)}
-                requests.append(row)
-                def capture(reported):
-                    row["usage"] = reported
-                    usage.record(reported)
-                    on_usage(reported)
-                return get_model_message(messages, definitions, on_usage=capture, **options)
-            with patch("personal_agent.main.get_model_message", side_effect=model), patch("builtins.input", side_effect=["/session-memory compact", "exit"]):
-                code, _, errors = invoke(["--resume", "live-memory", "--max-output-tokens", "2048"])
-            assert code == 0 and not errors, errors
-            with patch("personal_agent.main.get_model_message", side_effect=model):
-                code, output, errors = invoke(["--resume", "live-memory", "--max-output-tokens", "256", "--dont-ask", "--max-turns", "2",
-                    "--prompt", "仅依据恢复的 session-memory，原样给出任务标识和之前观察到的文件内容，不调用任何工具。", "--output-format", "json"])
-            report = json.loads(output)
-            restored = Session("live-memory")
-            restored.load()
-            checks = {"completed": code == 0 and report["status"] == "completed", "recalled_identifier": "KEEP-R17" in report["answer"],
-                "recalled_observation": "verified-blue" in report["answer"], "no_new_tools": not report["tool_trace"],
-                "source_unchanged": target.read_text(encoding="utf-8") == "verified-blue", "memory_bound": restored.session_memory is not None}
-            return {"status": "passed" if all(checks.values()) else "failed", "validation": "fixed complete source history with an actual local read; real model generation and resumed answer",
-                "model": settings["model"], "requests": requests, "total_tokens": usage.total_tokens, "checks": checks, "answer": report["answer"],
-                "quality_boundary": "one authored source; not a general summary-quality evaluation"}
 
 
 def entrypoint():

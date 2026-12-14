@@ -1,6 +1,5 @@
 """REPL 同名入口联合演示；默认固定模型，--live 另做实际问答及立即提炼。"""
 
-import argparse
 import io
 import json
 from pathlib import Path
@@ -15,15 +14,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tests.support.verify_delivery import isolated, message, trace
-from personal_agent.config import get_model_settings
-from personal_agent.llm import get_model_message
 from personal_agent.main import main
 from personal_agent.permissions import confirm_in_terminal
 from personal_agent.plan import PlanSession
 from personal_agent.session import Session
 from personal_agent.skill_evolution import DRAFT_PROMPT, SkillEvolutionStore
 from personal_agent.skills import create_project_skill
-from personal_agent.usage import UsageStats
 
 
 FIXED_SETTINGS = {"protocol": "openai", "model": "fixed-repl-commands", "base_url": "https://example.invalid"}
@@ -224,44 +220,3 @@ def verify_guards():
             assert len(store.list_records("feedback")) == before and skill.read_bytes() == original
             checks["invalid_rating_has_no_persisted_record"] = True
             return {"status": "passed", "validation": "fixed callbacks; actual CLI, permissions, budget and file/session persistence", "checks": checks}
-
-
-def verify_live():
-    settings = get_model_settings()
-    if settings["protocol"] != "openai":
-        return {"status": "skipped", "reason": "current protocol is not openai; remote compatibility not inferred"}
-    requests, usage = [], UsageStats()
-    main_thread = threading.get_ident()
-    with tempfile.TemporaryDirectory(prefix="personal-repl-live-") as temporary:
-        root = Path(temporary).resolve()
-        with isolated(root):
-            skill = create_project_skill("explain-flow", "解释函数的参数与返回值", "依据给定函数说明行为，不补写未知实现。")
-            original = skill.read_bytes()
-            store = SkillEvolutionStore()
-            def model(messages, definitions=None, *, on_usage, **options):
-                row = {"route": "draft" if messages[0]["content"] == DRAFT_PROMPT else "task",
-                       "worker_thread": threading.get_ident() != main_thread, "tools_provided": bool(definitions)}
-                requests.append(row)
-                def capture(reported):
-                    row["usage"] = reported
-                    usage.record(reported)
-                    on_usage(reported)
-                return get_model_message(messages, definitions, on_usage=capture, **options)
-            commands = ["只依据这段代码，用一句话说明返回值，不调用工具：def add(a, b): return a + b。",
-                        "/skill-feedback explain-flow needs-detail 下次解释时分别说明参数含义和返回值，不补写未知调用方。",
-                        "/skill-learn explain-flow", "/extract_now 提炼解释函数时分别说明参数与返回值、缺少调用方材料就标注未知的方法。", "exit"]
-            with patch("personal_agent.main.get_model_message", side_effect=model), patch("builtins.input", side_effect=commands):
-                code, output, errors = invoke(["--protocol", "openai", "--model", settings["model"], "--max-output-tokens", "1024", "--session", "live-commands"])
-            assert code == 0 and not errors, errors
-            job = json.loads(next((root / ".personal/skill-jobs").glob("*.json")).read_text(encoding="utf-8"))
-            assert job["status"] in {"completed", "discarded"} and skill.read_bytes() == original
-            assert len(requests) == 2 and requests[1]["worker_thread"] and not any(row["tools_provided"] for row in requests)
-            candidates = store.list_records("candidate")
-            assert all(row["status"] == "pending" for row in candidates)
-            history = Session("live-commands").load()
-            assert len(history) == 2 and store.list_records("feedback")[0].get("rating") == "needs-detail"
-            return {"status": "passed", "validation": "real current model API for source answer and background extraction; real CLI/ratings/session",
-                    "model": settings["model"], "requests": requests, "total_tokens": usage.total_tokens,
-                    "source_answer": history[-1]["content"], "job_status": job["status"],
-                    "candidate_statuses": [row["status"] for row in candidates], "active_skill_unchanged": True,
-                    "quality_boundary": "one authored task; no quality or generalization improvement claim"}

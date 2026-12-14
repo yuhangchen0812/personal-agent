@@ -1,12 +1,10 @@
 """父诊断接续和补据比较；固定模型、真实文件/pytest/CLI，不请求外部模型。"""
 
-import argparse
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -80,7 +78,7 @@ def verify_workflow():
 def verify_guards():
     with tempfile.TemporaryDirectory(prefix="followup-guards-") as temporary:
         root = Path(temporary).resolve()
-        mapping = fixture(root)
+        fixture(root)
         parent = root / "before/cases/dev-metering/diagnosis/report.json"
         child = root / "after/cases/dev-metering/diagnosis/report.json"
         source = root / "after/cases/dev-metering/project"
@@ -112,7 +110,7 @@ def verify_guards():
         write_json_atomic(parent, cyclic)
         reject(lambda: load_checked_diagnosis(child))
         parent.write_bytes(raw)
-        report = compare_diagnoses(parent, child, output_dir=root / "comparison")
+        compare_diagnoses(parent, child, output_dir=root / "comparison")
         path = root / "comparison/report.json"
         content = path.read_bytes(); forged = json.loads(content)
         forged["failures"][0]["candidate_retest_after"] = "passed"

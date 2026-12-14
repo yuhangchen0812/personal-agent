@@ -1,6 +1,5 @@
 """多故障评估的固定响应/真实文件与 pytest 验证；不自动运行真实模型候选。"""
 
-import argparse
 from copy import deepcopy
 from decimal import Decimal
 import json
@@ -10,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:

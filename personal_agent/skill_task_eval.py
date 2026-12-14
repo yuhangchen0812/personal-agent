@@ -116,7 +116,7 @@ def _json_equal(left, right):
     if isinstance(left, dict):
         return left.keys() == right.keys() and all(_json_equal(left[key], right[key]) for key in left)
     if isinstance(left, list):
-        return len(left) == len(right) and all(_json_equal(a, b) for a, b in zip(left, right))
+        return len(left) == len(right) and all(_json_equal(a, b) for a, b in zip(left, right, strict=True))
     return left == right
 
 
@@ -315,8 +315,10 @@ def evaluate_tool_tasks(evaluator, candidate_id, suite_path, call_model, *, mode
                 report["rows"].append({"case_id": case["id"], "variant": variant, "status": "not_run", "all_passed": False, "score": None, "calls": [], "trace": [], "checks": []})
                 continue
             workspace = evaluator.root / ".personal/skill-evals/workspaces" / report["id"] / f"case-{index + 1:02d}" / variant
-            def approve(tool, values, reason):
-                print(f"回放工具审批：{case['id']}/{variant}；工程：{workspace}")
+            label = f"回放工具审批：{case['id']}/{variant}；工程：{workspace}"
+
+            def approve(tool, values, reason, label=label):
+                print(label)
                 return confirm(tool, values, reason) if confirm is not None else False
             row = run_file_task(case, method, workspace, call_model, variant=variant, available=available,
                 permission_mode=permission_mode, allow=allow, deny=deny, confirm=approve, max_turns=max_turns,

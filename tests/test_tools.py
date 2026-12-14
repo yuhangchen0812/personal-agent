@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from personal_agent.tools import ERROR_PREFIX, read_file
+from personal_agent.tools import ERROR_PREFIX, list_files, read_file
 from personal_agent.workspace import tool_workspace
 
 
@@ -22,6 +22,18 @@ class ReadFileTests(unittest.TestCase):
         self.sample.parent.mkdir()
         self.sample.write_text("第一行\n第二行\n\n第四行\n第五行\n", encoding="utf-8")
         self.relative = "中文 目录/学习 示例.txt"
+
+    def test_recursive_list_preserves_sort_limit_and_exclusions(self):
+        for number in reversed(range(202)):
+            (self.root / f"{number:03d}.py").touch()
+        for name in (".personal", ".git", ".venv", "__pycache__"):
+            (self.root / name).mkdir()
+            (self.root / name / "secret.py").touch()
+        result = list_files("**/*.py").splitlines()
+        self.assertEqual(result[:-1], [f"{index:03d}.py" for index in range(200)])
+        self.assertEqual(result[-1], "[仅显示前 200 个文件。]")
+        self.assertEqual(list_files("**/*.txt"), self.relative)
+        self.assertEqual(list_files("中文 目录/*.txt"), self.relative)
 
     def test_chinese_spaces_and_read_does_not_change_bytes(self):
         before = hashlib.sha256(self.sample.read_bytes()).hexdigest()

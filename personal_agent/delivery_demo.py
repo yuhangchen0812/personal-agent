@@ -64,7 +64,7 @@ def _measure(directory):
     results = [message for message in messages if message["role"] == "tool"]
     paired = len(calls) == len(results) == len(trace) == 7 and all(
         row["name"] == call["function"]["name"] and row["arguments"] == json.loads(call["function"]["arguments"])
-        and row["result"] == result["content"] and result["tool_call_id"] == call["id"] for row, call, result in zip(trace, calls, results))
+        and row["result"] == result["content"] and result["tool_call_id"] == call["id"] for row, call, result in zip(trace, calls, results, strict=True))
     early = trace[3] if paired else {}
     plan = trace[2].get("arguments", {}) if paired else {}
     plan_name = plan.get("file_path", "")

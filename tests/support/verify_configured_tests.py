@@ -1,6 +1,5 @@
 """外部目录测试配置与复验的两条主流程；固定模型，实际 pytest/Windows Job/CLI。"""
 
-import argparse
 import ctypes
 from ctypes import wintypes
 import json
@@ -12,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:

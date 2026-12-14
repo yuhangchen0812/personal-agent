@@ -44,7 +44,7 @@ def _base_url(value):
         valid = (parsed.scheme in {"http", "https"} and parsed.hostname and parsed.username is None
                  and parsed.password is None and not parsed.query and not parsed.fragment
                  and not any(char.isspace() for char in value))
-        parsed.port  # 前置检查非法端口；错误中不回显完整地址。
+        _ = parsed.port  # 前置检查非法端口；错误中不回显完整地址。
     except ValueError:
         valid = False
     if not valid:

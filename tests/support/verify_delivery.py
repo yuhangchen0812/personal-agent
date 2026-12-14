@@ -1,15 +1,11 @@
 """交付联合演示：固定模型串起真实本地组件；--live 另做一次真实只读委派/MCP任务。"""
 
-import argparse
 from contextlib import contextmanager, ExitStack, redirect_stderr, redirect_stdout
-from copy import deepcopy
 import hashlib
 import io
 import json
 from pathlib import Path
 import re
-import shlex
-import shutil
 import sys
 import tempfile
 from unittest.mock import patch
@@ -178,7 +174,7 @@ def run_joint():
                 store = SkillEvolutionStore()
                 feedback = store.record_feedback("review-summary", "以后核对数据时，分别注明输入依据、结果字段和实际验证方式。", second)
                 lesson = "核对数据时分别记录输入依据、结果字段和实际验证方式；缺少证据时说明待核实。"
-                decision = store.draft(feedback["id"], lambda _: {"role": "assistant", "content": json.dumps({
+                store.draft(feedback["id"], lambda _: {"role": "assistant", "content": json.dumps({
                     "action": "merge", "target_skill": "review-summary", "description": "", "lesson": lesson,
                     "rationale": "形成可重复使用的验证说明步骤。"}, ensure_ascii=False)}, model_name="fixed-delivery")
                 candidate = store.list_records("candidate")[0]
@@ -260,17 +256,3 @@ def run_live():
                   "mcp_closed": bool(runtimes) and all(client.returncode == 0 for instance in runtimes for client in instance.clients.values())}
         return {"passed": all(checks.values()), "validation": "real current model API, read-only subagent, actual file and stdio MCP",
                 "checks": checks, "runtime": report, "executions": executions}
-
-
-
-
-def legacy_checks():
-    from tests.support.verify_skill_evolution import run_check as evolution
-    from tests.support.verify_skill_task_eval import run_check as task_eval
-    results = []
-    for name, verify in (("verify_skill_evolution", evolution), ("verify_skill_task_eval", task_eval)):
-        with tempfile.TemporaryDirectory(prefix="personal-legacy-") as temporary, isolated(Path(temporary).resolve()):
-            report = verify(live=False)
-        assert report["success"], name
-        results.append({"script": name, "success": True, "validation": "fixed model; actual local components; no historical report overwritten"})
-    return results

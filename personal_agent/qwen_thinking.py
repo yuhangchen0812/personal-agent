@@ -63,7 +63,7 @@ def prepare_history(original, standard, config):
     thinking = config.get("thinking", {"type": "disabled"})
     current = max((i for i, item in enumerate(original) if item.get("role") == "user"), default=-1)
     continuing = original[-1].get("role") == "tool"
-    for i, (source, target) in enumerate(zip(original, standard)):
+    for i, (source, target) in enumerate(zip(original, standard, strict=True)):
         state = validate_state(source)
         if state is None:
             continue

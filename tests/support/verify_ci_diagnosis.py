@@ -1,6 +1,5 @@
 """源码诊断/候选差异的固定与真实验证；真实候选需审阅后另行 --check-report 复验。"""
 
-import argparse
 from copy import deepcopy
 from decimal import Decimal
 import json
@@ -9,7 +8,6 @@ import shutil
 import sys
 import tempfile
 from unittest.mock import patch
-from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:

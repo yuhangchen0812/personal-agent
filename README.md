@@ -7,9 +7,9 @@
 
 > A Python CLI agent with controlled tools, resumable sessions, skills, stdio MCP, and reviewable CI repair workflows.
 
-**Python 3.12 · Windows CLI · OpenAI-compatible / Anthropic Messages**
+**Python 3.12 · LangGraph · LangChain Core · OpenAI-compatible / Anthropic Messages**
 
-[快速开始](docs/QUICKSTART.md) · [使用指南](docs/USAGE.md) · [系统架构](docs/ARCHITECTURE.md) · [CI 流程演示](docs/DEMO.md) · [测试与验证](docs/TESTING.md) · [能力边界](docs/LIMITATIONS.md)
+[快速开始](docs/QUICKSTART.md) · [使用指南](docs/USAGE.md) · [系统架构](docs/ARCHITECTURE.md) · [CI 流程演示](docs/DEMO.md) · [测试与验证](docs/TESTING.md) · [本地模型评测](docs/BENCHMARKS.md) · [能力边界](docs/LIMITATIONS.md)
 
 ## 能做什么
 
@@ -74,12 +74,16 @@ OpenAI-compatible 配置使用 `DASHSCOPE_API_KEY`；原生 Anthropic 使用 `AN
 
 示例使用固定响应驱动真实 Agent Loop、文件工具、pytest 和跨进程恢复，生成自己的报告页面。它展示执行与验证机制，不代表实时模型的修复成功率。步骤与结果解释见[CI 流程演示](docs/DEMO.md)。
 
+## 本地模型评测
+
+可用本机 Ollama 对比两种 CI 修复策略，也可以检查会话折叠后还能否准确找回工单号、路径、操作约束和负责人。两组共用输入，报告分别列出正确性、请求数和 token 用量。操作步骤与指标定义见[本地模型评测](docs/BENCHMARKS.md)。
+
 ## 执行链路
 
 ```mermaid
 flowchart LR
     CLI[CLI / 单次任务] --> Context[配置与请求上下文]
-    Context --> Loop[Agent Loop]
+    Context --> Loop[LangGraph Agent Loop]
     Loop --> Model[模型适配器]
     Model --> Loop
     Loop --> Gate[参数校验 / 权限 / 审批]

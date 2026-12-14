@@ -1,11 +1,9 @@
-"""阶段 12 联合验收：独立记忆、Skill 缓存、恢复和权限；--live 另跑真实模型接续。"""
+"""独立记忆、Skill 缓存、跨进程恢复和权限的联合验收。"""
 
 import argparse
 from copy import deepcopy
 import json
-import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,10 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tests.support.verify_delivery import isolated, message, run_joint, trace
+from tests.support.verify_delivery import isolated, message, trace
 from tests.support.verify_repl_commands import invoke
 from tests.support.verify_skill_cache import document
-from personal_agent.config import get_model_settings
 from personal_agent.llm import get_model_message
 from personal_agent.memory import save_memory
 from personal_agent.session import Session
@@ -26,7 +23,6 @@ from personal_agent.session_memory import MEMORY_PROMPT, SessionMemoryStore
 from personal_agent.skill_cache import current_skill_cache
 from personal_agent.skills import create_project_skill
 from personal_agent.tool_registry import TOOL_REGISTRY, execute_tool
-from personal_agent.usage import UsageStats
 
 
 FIXED_SETTINGS = {"protocol": "openai", "model": "fixed-runtime-acceptance", "base_url": "https://example.invalid"}
@@ -331,58 +327,6 @@ def verify_live_restore(root):
             "request_context_not_saved": all("<session_memory>" not in str(item) for item in result)}
         return {"status": "passed" if all(checks.values()) else "failed", "checks": checks, "requests": requests,
             "new_tool_attempts": attempted, "answer": answer, "cache": cache}
-
-
-def verify_live():
-    requests, attempted = [], []
-    settings = get_model_settings()
-    with tempfile.TemporaryDirectory(prefix="personal-runtime-live-") as temporary:
-        root = Path(temporary).resolve()
-        with isolated(root):
-            (root / "playground").mkdir()
-            target = root / "playground/source.txt"
-            target.write_text("verified-cyan", encoding="utf-8")
-            create_project_skill(SKILL, "review joint session files", "LIVE_OLD_METHOD：先 read_file 核实文件，再简短报告；遵守当前权限。")
-            def execute(name, arguments, **options):
-                attempted.append(name)
-                return execute_tool(name, arguments, **options)
-            commands = [f"/skills search {SKILL}", f"/skills search {SKILL}",
-                "任务标识 JOINT-LIVE-29。先调用 skill 加载 review-joint，再 read_file 读取 playground/source.txt，报告标识与实际内容。"
-                "只允许这两个工具，不写文件、不委派。以下重复背景用于验证折叠，均无新操作要求：" + "本次只做本地文件核对。" * 300,
-                "当前工作先停在这里。仅回答等待下一条要求，不调用工具。", "/plan", "/session-memory compact", "exit"]
-            with patch("personal_agent.main.get_model_message", side_effect=live_model(requests, "initial-task")), \
-                 patch("personal_agent.main.execute_tool", side_effect=execute), patch("builtins.input", side_effect=commands):
-                code, _, errors = invoke(["--session", NAME, "--with-tools", "--dont-ask", "--max-turns", "4", "--max-output-tokens", "2048"])
-            saved = Session(NAME)
-            history = saved.load()
-            if code != 0 or errors or saved.session_memory is None:
-                return {"status": "failed", "reason": "initial task or memory publication failed", "requests": requests,
-                    "cli_error": errors, "exit_code": code, "memory_bound": saved.session_memory is not None}
-            record = SessionMemoryStore(saved).read(saved.session_memory)
-            source = json.loads((root / record["source_archive"]).read_text(encoding="utf-8"))
-            child = child_process(root, "live")
-            usage = UsageStats()
-            for row in requests + child["requests"]:
-                usage.record(row.get("usage"))
-            checks = {"initial_skill_then_read": attempted == ["skill", "read_file", "enter_plan_mode"],
-                "entire_source_from_real_agent": [row["name"] for row in trace(source)] == ["skill", "read_file"],
-                "old_identifier_removed_from_chat_history": "JOINT-LIVE-29" not in json.dumps(history, ensure_ascii=False),
-                "latest_turn_preserved": history[-2:] == source[-2:], "fresh_process_restore": child["status"] == "passed",
-                "source_file_unchanged": target.read_text(encoding="utf-8") == "verified-cyan"}
-            return {"status": "passed" if all(checks.values()) else "failed", "protocol": settings["protocol"], "model": settings["model"],
-                "validation": "real initial Agent task, real memory generation, fresh Python process, real skill reload and file read",
-                "checks": checks, "initial_requests": requests, "source_messages": len(source), "compacted_messages": len(history), "restore": child,
-                "usage": {"calls": usage.calls, "reported_calls": usage.reported_calls, "prompt_tokens": usage.prompt_tokens,
-                    "completion_tokens": usage.completion_tokens, "total_tokens": usage.total_tokens, "estimated_cost": None},
-                "quality_boundary": "one authored task and local example; no general memory-quality or candidate-improvement claim"}
-
-
-def external_conditions():
-    get_model_settings()  # 按现有规则加载项目 .env，只输出配置是否存在，不输出值。
-    return {"docker_cli_present": shutil.which("docker") is not None, "podman_cli_present": shutil.which("podman") is not None,
-        "anthropic_api_key_present": bool(os.getenv("ANTHROPIC_API_KEY", "").strip()),
-        "anthropic_model_present": bool(os.getenv("ANTHROPIC_MODEL", "").strip()),
-        "anthropic_remote_validated_this_run": False, "container_executed_this_run": False}
 
 
 def entrypoint():

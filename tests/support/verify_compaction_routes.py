@@ -1,7 +1,5 @@
-"""统一折叠入口：默认固定模型验证；--live 额外使用当前真实模型。"""
+"""统一折叠入口：默认固定模型验证。"""
 
-import argparse
-from copy import deepcopy
 import json
 from pathlib import Path
 import sys
@@ -15,14 +13,11 @@ if str(ROOT) not in sys.path:
 from tests.support.verify_delivery import isolated, message, trace
 from tests.support.verify_repl_commands import invoke
 from tests.support.verify_session_memory import memory
-from personal_agent.config import get_model_settings
 from personal_agent.context import SUMMARY_ACK, SUMMARY_PREFIX, SUMMARY_PROMPT, context_chars
-from personal_agent.llm import get_model_message
 from personal_agent.plan import PlanSession
 from personal_agent.session import Session
 from personal_agent.session_memory import MEMORY_PROMPT, SessionMemoryStore, with_session_memory
 from personal_agent.tool_registry import execute_tool
-from personal_agent.usage import UsageStats
 
 
 SETTINGS = {"protocol": "openai", "model": "fixed-compaction-routes", "base_url": "https://example.invalid"}
@@ -231,65 +226,3 @@ def verify_compatibility():
                 "v1_text_migrates_after_successful_compaction": True, "anonymous_keeps_six_field_summary": True,
                 "repeated_compaction_counts_previous_memory": lengths,
                 "incomplete_task_does_not_publish_memory": True, "provider_requests": 0}
-
-
-def verify_live():
-    settings, requests, phases, errors_seen = get_model_settings(), [], [], []
-    with tempfile.TemporaryDirectory(prefix="personal-compact-routes-live-") as temporary:
-        root = Path(temporary).resolve()
-        with isolated(root):
-            session = Session(NAME, with_tools=True)
-            original = seed(session)
-            def observe(messages, definitions=None, *, on_usage, **options):
-                is_memory = messages[0]["content"] == MEMORY_PROMPT
-                row = {"kind": "memory" if is_memory else "task", "tools_provided": bool(definitions)}
-                requests.append(row)
-                def capture(reported):
-                    row["usage"] = reported
-                    on_usage(reported)
-                result = get_model_message(messages, definitions, on_usage=capture, **options)
-                row["requested_tools"] = [call["function"]["name"] for call in result.get("tool_calls", [])]
-                if is_memory:
-                    row["generated_memory"] = result.get("content")
-                return result
-            def phase(label):
-                current = Session(NAME)
-                history = current.load()
-                phases.append({"trigger": label, "reference": deepcopy(current.session_memory), "messages": len(history)})
-            def inputs():
-                yield "/compact"
-                phase("manual")
-                yield "保留本轮资料，只回答等待，不调用工具。" + "本轮新增背景，无新动作。" * 250
-                yield ("先调用 compact_context 登记折叠，再 read_file 读取 playground/source.txt；可同批调用。"
-                       "只使用这两个工具，不重复登记，不写文件、不委派、不切换模式。最后简短给出记忆中的任务标识及实际文件内容。")
-                phase("automatic-and-tool")
-                yield "exit"
-            with patch("personal_agent.main.get_model_message", side_effect=observe), patch("builtins.input", side_effect=inputs()):
-                code, _, errors = invoke(["--resume", NAME, "--auto-compact-chars", "1", "--max-turns", "4", "--max-output-tokens", "2048", "--dont-ask"])
-            errors_seen.append(errors)
-            current = Session(NAME)
-            history = current.load()
-            store = SessionMemoryStore(current)
-            records = [store.read(store.reference(path.stem)) for path in store.directory.glob("sm_*.json") if not path.name.endswith(".source.json")]
-            answer = history[-1].get("content", "") if history else ""
-            tools = trace(history)
-            usage = UsageStats()
-            for row in requests:
-                usage.record(row.get("usage"))
-            checks = {"no_cli_errors": code == 0 and not errors,
-                "three_memory_requests": sum(row["kind"] == "memory" for row in requests) == 3,
-                "three_published_records": len(records) == 3,
-                "manual_published_before_next_question": bool(phases[0]["reference"]),
-                "identifier_recalled": "ROUTE-R11" in answer, "actual_observation": "verified-jade" in answer,
-                "latest_tool_pair_preserved": [row["name"] for row in tools] in (["compact_context", "read_file"], ["read_file", "compact_context"]),
-                "old_tool_not_replayed": "historical-read" not in [row["id"] for row in tools],
-                "file_unchanged": (root / "playground/source.txt").read_text(encoding="utf-8") == "verified-jade",
-                "plan_preserved": current.plan_snapshot["state"] == "planning",
-                "reference_not_written_into_history": "<session_memory>" not in str(history)}
-            return {"status": "passed" if all(checks.values()) else "failed", "protocol": settings["protocol"], "model": settings["model"],
-                "validation": "seeded complete history with an actual local read; real model manual/auto/tool compaction and new tool task",
-                "checks": checks, "phases": phases, "requests": requests, "cli_errors": errors_seen, "answer": answer,
-                "original_messages": len(original), "final_messages": len(history),
-                "usage": {"calls": usage.calls, "reported_calls": usage.reported_calls, "prompt_tokens": usage.prompt_tokens,
-                    "completion_tokens": usage.completion_tokens, "total_tokens": usage.total_tokens, "estimated_cost": None},
-                "quality_boundary": "one authored history and task, not a broad summary-quality evaluation"}

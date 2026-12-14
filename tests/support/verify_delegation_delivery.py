@@ -1,4 +1,4 @@
-"""委派联合验收：固定模型默认运行；--live 另跑真实 plan/general/custom/fork。"""
+"""委派联合验收：固定模型默认运行。"""
 
 import argparse
 from collections import Counter

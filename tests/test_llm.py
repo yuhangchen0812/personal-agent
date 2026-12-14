@@ -35,10 +35,26 @@ class ModelAdapterTests(unittest.TestCase):
                "function": {**message["tool_calls"][0]["function"], "provider_extra": "response-only"}}]}
         self.client.chat.completions.create.return_value = completion(raw, "tool_calls")
         history = [{"role": "user", "content": "读取文件"}]
-        definitions = get_tool_definitions()
+        # MCP 动态提供的 Schema 要完整传递，包括嵌套约束和引用。
+        external_tool = {
+            "name": "mcp__fixture__echo",
+            "description": "Echo a message",
+            "input_schema": {
+                "type": "object", "title": "EchoArgs",
+                "properties": {"text": {"$ref": "#/$defs/Text"}},
+                "$defs": {"Text": {"type": "string", "minLength": 1}},
+                "required": ["text"], "additionalProperties": False,
+            },
+        }
+        definitions = [*get_tool_definitions(), external_tool]
         self.assertEqual(get_model_message(history, definitions), message)
         sent = self.client.chat.completions.create.call_args.kwargs
         self.assertEqual(sent["tools"][0]["function"]["parameters"], definitions[0]["input_schema"])
+        self.assertEqual(sent["tools"][-1], {
+            "type": "function",
+            "function": {"name": external_tool["name"], "description": external_tool["description"],
+                         "parameters": external_tool["input_schema"]},
+        })
         self.assertEqual(sent["tool_choice"], "auto")
         self.assertEqual(sent["messages"][0]["role"], "system")
         self.assertEqual(history, [{"role": "user", "content": "读取文件"}])
